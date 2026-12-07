@@ -64,3 +64,8 @@ bash docs/port-fixtures/run.sh /absolute/path/to/pristine-upstream /absolute/pat
 인증된 브라우저 편집 smoke도 통과했다. 실 HTTP로 편집 폼 및 티켓을
 받고, 기존 검증을 거쳐 편집 폼을 제출한 뒤 XML-RPC2로 저장을 조회했다.
 합성 세션은 XML-RPC2에서 발급받아 브라우저 쿠키에 전달했다.
+
+소스 체크아웃의 HTTP 사용 경로를 검증했다. 설치 경로는 별도 작업이다.
+3.15.2에서 `python setup.py --version`은 표준 라이브러리에서 제거된
+`distutils` import에서 실패한다. 설치 도구 전환과 설치된 경로에서 동일한
+검증을 수행해야 배포 가능한 패키지로 판단할 수 있다.

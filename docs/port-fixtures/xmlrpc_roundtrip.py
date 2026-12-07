@@ -95,7 +95,10 @@ def run(mode, directory):
                           savetext=" * FixtureMember\n\nBrowser edit marker\n")
             response = urlopen(Request(edit_url, data=urlencode(fields).encode("ascii"),
                                        headers=headers), timeout=5)
-            response.close()
+            try:
+                response.read()
+            finally:
+                response.close()
             assert "Browser edit marker" in rpc.getPage(GROUP)
             print("HTTP browser editor save passed")
             return
