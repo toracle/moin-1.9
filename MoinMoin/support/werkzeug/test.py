@@ -49,12 +49,12 @@ from .wsgi import get_current_url
 try:
     from urllib.request import Request as U2Request
 except ImportError:
-    from urllib2 import Request as U2Request
+    from urllib.request import Request as U2Request
 
 try:
     from http.cookiejar import CookieJar
 except ImportError:
-    from cookielib import CookieJar
+    from http.cookiejar import CookieJar
 
 
 def stream_encode_multipart(

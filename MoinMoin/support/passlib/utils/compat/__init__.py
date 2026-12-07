@@ -37,7 +37,7 @@ import logging; log = logging.getLogger(__name__)
 if PY3:
     import builtins
 else:
-    import __builtin__ as builtins
+    import builtins as builtins
 
 def add_doc(obj, doc):
     """add docstring to an object"""
@@ -92,7 +92,7 @@ _lazy_attrs = dict()
 # unicode & bytes types
 #=============================================================================
 if PY3:
-    unicode = str
+    str = str
 
     # TODO: once we drop python 3.2 support, can use u'' again!
     def u(s):
@@ -100,17 +100,17 @@ if PY3:
         return s
 
     unicode_or_bytes_types = (str, bytes)
-    native_string_types = (unicode,)
+    native_string_types = (str,)
 
 else:
-    unicode = builtins.unicode
+    str = builtins.str
 
     def u(s):
         assert isinstance(s, str)
         return s.decode("unicode_escape")
 
-    unicode_or_bytes_types = (basestring,)
-    native_string_types = (basestring,)
+    unicode_or_bytes_types = (str,)
+    native_string_types = (str,)
 
 # shorter preferred aliases
 unicode_or_bytes = unicode_or_bytes_types
@@ -132,7 +132,7 @@ join_bytes = b''.join
 
 if PY3:
     def uascii_to_str(s):
-        assert isinstance(s, unicode)
+        assert isinstance(s, str)
         return s
 
     def bascii_to_str(s):
@@ -164,7 +164,7 @@ if PY3:
 
 else:
     def uascii_to_str(s):
-        assert isinstance(s, unicode)
+        assert isinstance(s, str)
         return s.encode("ascii")
 
     def bascii_to_str(s):
@@ -217,8 +217,8 @@ if PY3:
     int_types = (int,)
     num_types = (int, float)
 else:
-    int_types = (int, long)
-    num_types = (int, long, float)
+    int_types = (int, int)
+    num_types = (int, int, float)
 
 #=============================================================================
 # iteration helpers
@@ -239,9 +239,9 @@ if PY3:
     imap = map
 
     def iteritems(d):
-        return d.items()
+        return list(d.items())
     def itervalues(d):
-        return d.values()
+        return list(d.values())
 
     def nextgetter(obj):
         return obj.__next__
@@ -253,15 +253,15 @@ else:
     ##lrange = range
 
     lmap = map
-    from itertools import imap, izip
+
 
     def iteritems(d):
-        return d.iteritems()
+        return iter(d.items())
     def itervalues(d):
-        return d.itervalues()
+        return iter(d.values())
 
     def nextgetter(obj):
-        return obj.next
+        return obj.__next__
 
 add_doc(nextgetter, "return function that yields successive values from iterable")
 
@@ -332,8 +332,8 @@ else:
             return
 
         # use unicode or bytes ?
-        want_unicode = isinstance(sep, unicode) or isinstance(end, unicode) or \
-                       any(isinstance(arg, unicode) for arg in args)
+        want_unicode = isinstance(sep, str) or isinstance(end, str) or \
+                       any(isinstance(arg, str) for arg in args)
 
         # pick default end sequence
         if end is None:
@@ -355,7 +355,7 @@ else:
                 first = False
             else:
                 write(sep)
-            if not isinstance(arg, basestring):
+            if not isinstance(arg, str):
                 arg = str(arg)
             write(arg)
         write(end)

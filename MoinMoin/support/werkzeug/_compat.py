@@ -7,7 +7,7 @@ import sys
 try:
     import builtins
 except ImportError:
-    import __builtin__ as builtins
+    import builtins as builtins
 
 
 PY2 = sys.version_info[0] == 2
@@ -16,10 +16,10 @@ WIN = sys.platform.startswith("win")
 _identity = lambda x: x
 
 if PY2:
-    unichr = unichr
-    text_type = unicode
-    string_types = (str, unicode)
-    integer_types = (int, long)
+    chr = chr
+    text_type = str
+    string_types = (str, str)
+    integer_types = (int, int)
 
     iterkeys = lambda d, *args, **kwargs: d.iterkeys(*args, **kwargs)
     itervalues = lambda d, *args, **kwargs: d.itervalues(*args, **kwargs)
@@ -70,12 +70,12 @@ if PY2:
         del cls.__bool__
         return cls
 
-    from itertools import imap, izip, ifilter
+
 
     range_type = xrange
 
-    from StringIO import StringIO
-    from cStringIO import StringIO as BytesIO
+    from io import StringIO
+    from io import StringIO as BytesIO
 
     NativeStringIO = BytesIO
 
@@ -114,7 +114,7 @@ if PY2:
             return None
         if isinstance(x, (bytes, bytearray, buffer)):
             return bytes(x)
-        if isinstance(x, unicode):
+        if isinstance(x, str):
             return x.encode(charset, errors)
         raise TypeError("Expected bytes")
 
@@ -125,7 +125,7 @@ if PY2:
 
 
 else:
-    unichr = chr
+    chr = chr
     text_type = str
     string_types = (str,)
     integer_types = (int,)

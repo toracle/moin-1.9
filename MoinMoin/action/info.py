@@ -108,10 +108,10 @@ def execute(pagename, request):
             # below). Moving is done here so that everything after this - the
             # "showing entries from ... to ..." line, the buttons and the rows
             # of the listing - sees the offset that is actually shown.
-            offsetmove = request.values.get('offsetmove', u'')
-            if offsetmove == u'newer':
+            offsetmove = request.values.get('offsetmove', '')
+            if offsetmove == 'newer':
                 offset = ((offset - 1) / max_count) * max_count
-            elif offsetmove == u'older':
+            elif offsetmove == 'older':
                 offset = ((offset + max_count) / max_count) * max_count
             offset = max(min(offset, log_size - 1), 0)
 
@@ -206,7 +206,7 @@ def execute(pagename, request):
             # do not offer what this file has no handler for (as before: the
             # link was left out when getAttachUrl() had nothing to point to)
             if AttachFile.get_action(request, filename, do):
-                return render_action(text, u'AttachFile:%s:%s' % (do, filename))
+                return render_action(text, 'AttachFile:%s:%s' % (do, filename))
 
         may_write = request.user.may.write(pagename)
         may_delete = request.user.may.delete(pagename)
@@ -223,7 +223,7 @@ def execute(pagename, request):
             actions = []
             if line.action in ('SAVE', 'SAVENEW', 'SAVE/REVERT', 'SAVE/RENAME', ):
                 size = page.size(rev=rev)
-                actions.append(render_action(_('view'), u'recall:%d' % rev))
+                actions.append(render_action(_('view'), 'recall:%d' % rev))
                 if pgactioncount == 0:
                     rchecked = ' checked="checked"'
                     lchecked = ''
@@ -279,7 +279,7 @@ def execute(pagename, request):
         # print version history
         from MoinMoin.widget.browser import DataBrowserWidget
 
-        request.write(unicode(html.H2().append(_('Revision History'))))
+        request.write(str(html.H2().append(_('Revision History'))))
 
         if not count: # there was no entry in logfile
             request.write(_('No log entries found.'))
@@ -319,7 +319,7 @@ def execute(pagename, request):
         # themselves, that outer form would only be a form nested in a form,
         # which is not allowed and which browsers resolve by dropping the
         # inner start tag, so that the inner </form> ends the outer one.
-        request.write(unicode(div))
+        request.write(str(div))
 
         if paging:
             # down here the count select is out of reach, so the count the
@@ -337,13 +337,13 @@ def execute(pagename, request):
     # only selects one of them and gives its target, so this can not be used to
     # send anybody somewhere else. The actions check their own permissions, as
     # they did when these were links.
-    rowaction = request.values.get('rowaction', u'')
+    rowaction = request.values.get('rowaction', '')
     if rowaction:
-        what = rowaction.split(u':', 2)
+        what = rowaction.split(':', 2)
         url = None
-        if len(what) == 2 and what[0] == u'recall' and what[1].isdigit():
+        if len(what) == 2 and what[0] == 'recall' and what[1].isdigit():
             url = page.url(request, querystr={'action': 'recall', 'rev': str(int(what[1]))})
-        elif len(what) == 3 and what[0] == u'AttachFile' and what[1] in ('view', 'get', 'del', 'modify'):
+        elif len(what) == 3 and what[0] == 'AttachFile' and what[1] in ('view', 'get', 'del', 'modify'):
             # getAttachUrl() creates the ticket the destructive ones need
             url = AttachFile.getAttachUrl(pagename, what[2], request, do=what[1])
         if url:

@@ -1,0 +1,130 @@
+# -*- coding: utf-8 -*-
+"""Characterize real loopback XML-RPC2 against an explicitly disposable wiki."""
+from __future__ import print_function
+
+import os
+import shutil
+import sys
+from threading import Thread
+from wsgiref.simple_server import make_server
+
+try:
+    from urllib.request import urlopen
+    from xmlrpc.client import Binary, Fault, ServerProxy
+except ImportError:
+    from urllib2 import urlopen
+    from xmlrpclib import Binary, Fault, ServerProxy
+
+from MoinMoin import wsgiapp, user
+from MoinMoin.config.multiconfig import DefaultConfig
+from werkzeug.test import create_environ
+
+PAGE = u"한글문서"
+GROUP = "FixtureGroup"
+EDITOR = "FixtureEditor"
+PASSWORD = "Local synthetic password only 124"
+BLOB = b"\x00\xff\x80\r\n"
+HEADER = u"#acl FixtureGroup:read,write All:\n"
+FIRST = HEADER + u"첫 번째 리비전\n"
+SECOND = HEADER + u"두 번째 리비전\n"
+THIRD = HEADER + u"포팅본 리비전\n"
+
+
+def run(mode, directory):
+    if mode == "seed":
+        source = os.path.join(os.path.dirname(wsgiapp.__file__), "..", "wiki", "data")
+        shutil.copytree(source, directory)
+
+    class Config(DefaultConfig):
+        data_dir = directory
+        data_underlay_dir = None
+        secrets = "Synthetic local wiki test configuration only"
+        actions_excluded = []
+        acl_rights_before = "FixtureEditor:read,write,admin"
+        acl_rights_default = "All:read"
+        xmlrpc_overwrite_user = True
+
+    sys.modules["MoinMoin._tests.wikiconfig"] = sys.modules[__name__]
+    app = wsgiapp.Application(Config)
+    if mode == "seed":
+        context = wsgiapp.init(app.Request(create_environ()))
+        account = user.User(context, name=EDITOR, password=PASSWORD)
+        account.email = "fixture@example.invalid"
+        account.save()
+        for name in ("FixtureMember", "FixtureOutsider"):
+            account = user.User(context, name=name, password=PASSWORD)
+            account.email = name.lower() + "@example.invalid"
+            account.save()
+
+    server = make_server("127.0.0.1", 0, app)
+    worker = Thread(target=server.serve_forever)
+    worker.daemon = True
+    worker.start()
+    try:
+        base_url = "http://127.0.0.1:%d" % server.server_port
+        if mode == "browser":
+            response = urlopen(base_url + "/" + GROUP, timeout=5)
+            try:
+                assert response.getcode() == 200
+                assert b"FixtureMember" in response.read()
+            finally:
+                response.close()
+            print("HTTP browser page view passed")
+            return
+        rpc = ServerProxy(base_url + "/?action=xmlrpc2")
+        token = rpc.getAuthToken(EDITOR, PASSWORD)
+        assert token, "valid legacy credentials must authenticate"
+        assert rpc.getAuthToken(EDITOR, "incorrect") == ""
+
+        def as_user(auth_token, method, *args):
+            return rpc.system.multicall([
+                {"methodName": "applyAuthToken", "params": [auth_token]},
+                {"methodName": method, "params": list(args)},
+            ])
+        def authenticated(method, *args):
+            result = as_user(token, method, *args)
+            assert result[0] == ["SUCCESS"], result[0]
+            assert isinstance(result[1], list), result[1]
+            return result[1][0]
+
+        if mode == "seed":
+            assert authenticated("putPage", GROUP, u" * FixtureMember\n")
+            assert authenticated("putPage", PAGE, FIRST)
+            assert authenticated("putPage", PAGE, SECOND)
+            assert authenticated("putAttachment", PAGE, "opaque.bin", Binary(BLOB))
+        try:
+            rpc.getPage(PAGE)
+        except Fault as error:
+            assert (error.faultCode, error.faultString) == (
+                1, "You are not allowed to read this page.")
+        else:
+            raise AssertionError("anonymous read unexpectedly succeeded")
+
+        assert authenticated("getPageVersion", PAGE, 1) == FIRST
+        assert authenticated("getPage", PAGE) == (THIRD if mode == "reopen" else SECOND)
+        assert authenticated("getPageVersion", PAGE, 2) == SECOND
+        assert authenticated("getAttachment", PAGE, "opaque.bin").data == BLOB
+        member = rpc.getAuthToken("FixtureMember", PASSWORD)
+        outsider = rpc.getAuthToken("FixtureOutsider", PASSWORD)
+        assert member and outsider
+        expected = THIRD if mode == "reopen" else SECOND
+        assert as_user(member, "getPage", PAGE) == [["SUCCESS"], [expected]]
+        assert as_user(outsider, "getPage", PAGE) == [
+            ["SUCCESS"], {"faultCode": 1, "faultString": "You are not allowed to read this page."}]
+        assert as_user(outsider, "putPage", PAGE, THIRD) == [
+            ["SUCCESS"], {"faultCode": 1, "faultString": "You are not allowed to edit this page"}]
+        if mode == "write":
+            assert authenticated("putPage", PAGE, THIRD)
+            assert authenticated("getPage", PAGE) == THIRD
+        print("HTTP XML-RPC2 %s passed" % mode)
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join()
+
+
+if __name__ == "__main__":
+    mode, directory = sys.argv[1:]
+    if mode not in ("seed", "read", "write", "reopen", "browser") or not os.path.isabs(directory):
+        raise SystemExit("expected seed|read|write|reopen|browser and an absolute disposable data directory")
+    run(mode, directory)

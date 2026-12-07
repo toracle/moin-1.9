@@ -27,19 +27,19 @@ def execute(pagename, request):
     try:
         date = request.values['date']
         try:
-            date = long(date) # must be long for py 2.2.x
-        except StandardError:
+            date = int(date) # must be long for py 2.2.x
+        except Exception:
             date = 0
     except KeyError:
         date = 0
 
     try:
         rev1 = int(request.values.get('rev1', -1))
-    except StandardError:
+    except Exception:
         rev1 = 0
     try:
         rev2 = int(request.values.get('rev2', 0))
-    except StandardError:
+    except Exception:
         rev2 = 0
 
     if rev1 == -1 and rev2 == 0:
@@ -123,7 +123,7 @@ def execute(pagename, request):
     page_url = wikiutil.escape(currentpage.url(request), True)
 
     def enabled(val):
-        return not val and u' disabled="disabled"' or u''
+        return not val and ' disabled="disabled"' or ''
 
     revert_html = ""
     if request.user.may.revert(pagename):
