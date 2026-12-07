@@ -24,6 +24,7 @@ port read "$scratch/working"
 manifest "$scratch/working" > "$scratch/after"
 diff -u "$scratch/before" "$scratch/after"
 port browser "$scratch/working"
+port editor "$scratch/working"
 
 mkdir "$scratch/write"
 cp -a "$scratch/data" "$scratch/write/data"

@@ -60,3 +60,7 @@
 ```sh
 bash docs/port-fixtures/run.sh /absolute/path/to/pristine-upstream /absolute/path/to/python3.15
 ```
+
+인증된 브라우저 편집 smoke도 통과했다. 실 HTTP로 편집 폼 및 티켓을
+받고, 기존 검증을 거쳐 편집 폼을 제출한 뒤 XML-RPC2로 저장을 조회했다.
+합성 세션은 XML-RPC2에서 발급받아 브라우저 쿠키에 전달했다.

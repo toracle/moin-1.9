@@ -3,16 +3,19 @@
 from __future__ import print_function
 
 import os
+import re
 import shutil
 import sys
 from threading import Thread
 from wsgiref.simple_server import make_server
 
 try:
-    from urllib.request import urlopen
+    from urllib.parse import urlencode
+    from urllib.request import Request, urlopen
     from xmlrpc.client import Binary, Fault, ServerProxy
 except ImportError:
-    from urllib2 import urlopen
+    from urllib import urlencode
+    from urllib2 import Request, urlopen
     from xmlrpclib import Binary, Fault, ServerProxy
 
 from MoinMoin import wsgiapp, user
@@ -43,6 +46,7 @@ def run(mode, directory):
         acl_rights_before = "FixtureEditor:read,write,admin"
         acl_rights_default = "All:read"
         xmlrpc_overwrite_user = True
+        cookie_name = "portfixture"
 
     sys.modules["MoinMoin._tests.wikiconfig"] = sys.modules[__name__]
     app = wsgiapp.Application(Config)
@@ -74,6 +78,27 @@ def run(mode, directory):
         rpc = ServerProxy(base_url + "/?action=xmlrpc2")
         token = rpc.getAuthToken(EDITOR, PASSWORD)
         assert token, "valid legacy credentials must authenticate"
+        if mode == "editor":
+            edit_url = base_url + "/" + GROUP + "?action=edit&editor=text"
+            headers = {"Cookie": "MOIN_SESSION_portfixture=" + token}
+            response = urlopen(Request(edit_url, headers=headers), timeout=5)
+            try:
+                form = response.read()
+            finally:
+                response.close()
+            assert b'name="savetext"' in form
+            fields = {}
+            for field in ("rev", "ticket"):
+                pattern = ('name="%s" value="([^"]+)"' % field).encode("ascii")
+                fields[field] = re.search(pattern, form).group(1).decode("ascii")
+            fields.update(action="edit", editor="text", button_save="Save",
+                          savetext=" * FixtureMember\n\nBrowser edit marker\n")
+            response = urlopen(Request(edit_url, data=urlencode(fields).encode("ascii"),
+                                       headers=headers), timeout=5)
+            response.close()
+            assert "Browser edit marker" in rpc.getPage(GROUP)
+            print("HTTP browser editor save passed")
+            return
         assert rpc.getAuthToken(EDITOR, "incorrect") == ""
 
         def as_user(auth_token, method, *args):
@@ -125,6 +150,6 @@ def run(mode, directory):
 
 if __name__ == "__main__":
     mode, directory = sys.argv[1:]
-    if mode not in ("seed", "read", "write", "reopen", "browser") or not os.path.isabs(directory):
-        raise SystemExit("expected seed|read|write|reopen|browser and an absolute disposable data directory")
+    if mode not in ("seed", "read", "write", "reopen", "browser", "editor") or not os.path.isabs(directory):
+        raise SystemExit("expected seed|read|write|reopen|browser|editor and an absolute disposable data directory")
     run(mode, directory)
