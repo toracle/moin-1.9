@@ -9,7 +9,7 @@
     @license: GNU GPL, see COPYING for details.
 """
 from MoinMoin import wikiutil
-from MoinMoin.Page import Page
+from MoinMoin.web.pages import request_page_service
 from MoinMoin.web.utils import check_surge_protect
 from MoinMoin.util.abuse import log_attempt
 
@@ -65,13 +65,8 @@ def execute(pagename, request):
         else: # 'gui'
             editor = 'text'
 
-    # load right editor class
-    if editor == 'gui':
-        from MoinMoin.PageGraphicalEditor import PageGraphicalEditor
-        pg = PageGraphicalEditor(request, pagename)
-    else: # 'text'
-        from MoinMoin.PageEditor import PageEditor
-        pg = PageEditor(request, pagename)
+    service = request_page_service(request)
+    pg = service.open_editor(request, pagename, graphical=editor == 'gui')
 
     # is invoked without savetext start editing
     if savetext is None or 'button_load_draft' in request.form:
@@ -186,9 +181,8 @@ def execute(pagename, request):
 
         # Send new page after successful save
         request.reset()
-        pg = Page(request, pagename)
 
         # sets revision number to default for further actions
         request.rev = 0
         request.theme.add_msg(savemsg, "info")
-        pg.send_page()
+        service.show_page(request, pagename)

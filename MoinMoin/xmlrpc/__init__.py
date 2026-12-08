@@ -39,7 +39,7 @@ from MoinMoin.logfile import editlog
 from MoinMoin.action import AttachFile
 from MoinMoin import caching
 from MoinMoin.wiki import ReadDenied, RevisionNotFound
-from MoinMoin.wiki_filesystem import read_request_revision
+from MoinMoin.web.pages import request_page_service
 
 
 logging_tearline = '- XMLRPC %s ' + '-' * 40
@@ -499,7 +499,7 @@ class XmlRpcBase:
         pagename = self._instr(pagename)
 
         try:
-            revision = read_request_revision(self.request, pagename, rev)
+            revision = request_page_service(self.request).read_revision(self.request, pagename, rev)
         except ReadDenied:
             return self.notAllowedFault()
         except RevisionNotFound:
@@ -527,23 +527,12 @@ class XmlRpcBase:
         """
         pagename = self._instr(pagename)
 
-        # User may read page?
-        if not self.request.user.may.read(pagename):
+        try:
+            result = request_page_service(self.request).read_html(self.request, pagename, rev)
+        except ReadDenied:
             return self.notAllowedFault()
-
-        if rev is not None:
-            page = Page(self.request, pagename, rev=rev)
-        else:
-            page = Page(self.request, pagename)
-
-        # Non existing page?
-        if not page.exists():
+        except RevisionNotFound:
             return self.noSuchPageFault()
-
-        # Render page into a buffer
-        from MoinMoin.wiki_html import capture_html_fragment
-
-        result = capture_html_fragment(page)
 
         # Return rendered page
         if self.version == 2:
@@ -596,7 +585,7 @@ class XmlRpcBase:
         if not self.request.user.may.write(pagename):
             return xmlrpc_client.Fault(1, "You are not allowed to edit this page")
 
-        page = PageEditor(self.request, pagename, do_editor_backup=0)
+        page = request_page_service(self.request).open_editor(self.request, pagename, do_editor_backup=0)
         try:
             if self.version == 2:
                 newtext = self._instr(pagetext)

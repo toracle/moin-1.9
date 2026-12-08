@@ -8,8 +8,8 @@ from MoinMoin import i18n, user
 from MoinMoin.Page import Page, RootPage
 from MoinMoin.util.clock import Clock
 from MoinMoin.wiki import (
-    AuthenticatedActor, ReadDenied, Revision, RevisionConflict, SaveRejected,
-    Wiki, WriteDenied, WriteFailed,
+    AuthenticatedActor, ReadDenied, Revision, RevisionConflict, RevisionNotFound,
+    SaveRejected, Wiki, WriteDenied, WriteFailed,
 )
 
 
@@ -56,7 +56,7 @@ class FilesystemStore:
 
 
 class FilesystemPageService:
-    """Read file-backed pages in a caller's request without retaining it."""
+    """Operate on file-backed pages using the caller's request context."""
 
     def __init__(self, cfg):
         self._store = FilesystemStore(cfg)
@@ -67,13 +67,39 @@ class FilesystemPageService:
         reader = partial(self._store.read_revision, context=request)
         return self._wiki._read_revision(page_name, number, actor=request.user, reader=reader)
 
+    def show_page(self, request, page_name, *, number=0, formatter=None, **options):
+        """Render a page, including the legacy theme and status handling."""
+        Page(request, page_name, rev=number, formatter=formatter).send_page(**options)
+
+    def read_html(self, request, page_name, number):
+        """Return an authorized page fragment in the request's rendering context."""
+        if not request.user.may.read(page_name):
+            raise ReadDenied(page_name)
+        page = Page(request, page_name, rev=0 if number is None else number)
+        if not page.exists():
+            raise RevisionNotFound(page_name, number)
+
+        from MoinMoin.wiki_html import capture_html_fragment
+
+        return capture_html_fragment(page)
+
+    def open_editor(self, request, page_name, *, graphical=False, **options):
+        """Create an editor for this request's drafts, conflicts, and saves."""
+        if graphical:
+            from MoinMoin.PageGraphicalEditor import PageGraphicalEditor
+
+            return PageGraphicalEditor(request, page_name, **options)
+
+        from MoinMoin.PageEditor import PageEditor
+
+        return PageEditor(request, page_name, **options)
+
 
 def request_page_service(request):
-    """Find the injected page service, including for direct action invocations."""
-    service = getattr(request, 'page_service', None)
-    if service is None:
-        service = FilesystemPageService(request.cfg)
-    return service
+    """Compatibility entry point for existing callers of the file profile."""
+    from MoinMoin.web.pages import request_page_service as resolve_page_service
+
+    return resolve_page_service(request)
 
 
 def read_request_revision(request, page_name, number):

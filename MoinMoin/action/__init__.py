@@ -33,7 +33,7 @@ from MoinMoin.util import pysupport
 from MoinMoin import config, wikiutil
 from MoinMoin.Page import Page, encode_text_mime_type
 from MoinMoin.wiki import ReadDenied, RevisionNotFound
-from MoinMoin.wiki_filesystem import read_request_revision
+from MoinMoin.web.pages import request_page_service
 
 # create a list of extension actions from the package directory
 modules = pysupport.getPackageModules(__file__)
@@ -242,10 +242,11 @@ MIMETYPE_CRE = re.compile('[a-zA-Z0-9.+\-]{1,100}/[a-zA-Z0-9.+\-]{1,100}')
 
 def do_raw(pagename, request):
     """ send raw content of a page (e.g. wiki markup) """
+    service = request_page_service(request)
     try:
-        revision = read_request_revision(request, pagename, request.rev)
+        revision = service.read_revision(request, pagename, request.rev)
     except ReadDenied:
-        Page(request, pagename).send_page()
+        service.show_page(request, pagename)
         return
     except RevisionNotFound:
         request.status_code = 404
@@ -262,15 +263,17 @@ def do_show(pagename, request, content_only=0, count_hit=1, cacheable=1, print_m
     """ show a page, either current revision or the revision given by "rev=" value.
         if count_hit is non-zero, we count the request for statistics.
     """
+    service = request_page_service(request)
     # We must check if the current page has different ACLs.
     if not request.user.may.read(pagename):
-        Page(request, pagename).send_page()
+        service.show_page(request, pagename)
     else:
         mimetype = request.values.get('mimetype', mimetype)
         rev = request.rev or 0
         if rev == 0:
             request.cacheable = cacheable
-        Page(request, pagename, rev=rev, formatter=mimetype).send_page(
+        service.show_page(
+            request, pagename, number=rev, formatter=mimetype,
             count_hit=count_hit,
             print_mode=print_mode,
             content_only=content_only,
