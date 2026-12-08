@@ -50,6 +50,9 @@ UNDERLAY_TEXT = u"기본 레이어 본문\n"
 SHADOW_TEXT = u"로컬 레이어 본문\n"
 DELETED_TEXT = u"삭제 전 원문\n"
 POLICY_TEXT = u"Request policy test source\n"
+FRAGMENT_TEXT = u"Earlier fragment\n<<Include(FixtureFragmentPublic)>>\n<<Include(FixtureFragmentPrivate)>>\n"
+FRAGMENT_PUBLIC = u"Public included body"
+FRAGMENT_PRIVATE = u"Private included body"
 
 
 class RequestPolicy(Permissions):
@@ -448,6 +451,9 @@ def write_revision_fixture(directory):
         (directory, "FixtureShadowed", 2, {2: SHADOW_TEXT}),
         (directory, "FixtureDeletedOnly", 2, {1: DELETED_TEXT}),
         (directory, "FixturePolicyControlled", 1, {1: POLICY_TEXT}),
+        (directory, "FixtureFragment", 2, {1: FRAGMENT_TEXT, 2: u"Later fragment\n"}),
+        (directory, "FixtureFragmentPublic", 1, {1: FRAGMENT_PUBLIC + "\n"}),
+        (directory, "FixtureFragmentPrivate", 1, {1: u"#acl FixtureEditor:read All:\n" + FRAGMENT_PRIVATE + "\n"}),
         (underlay, "FixtureDeletedShadow", 1, {1: UNDERLAY_TEXT}),
         (directory, "FixtureDeletedShadow", 2, {1: DELETED_TEXT}),
     )
@@ -500,6 +506,13 @@ def revision_scenarios(wiki, directory, case):
     def rpc(name, requested, expected):
         return equal(wiki.wire("getPageVersion", name, requested), expected)
 
+    def fragment_rpc(editor=False):
+        get = wiki.as_user if editor else wiki.wire
+        html = check_html(get("getPageHTMLVersion", "FixtureFragment", 1), FRAGMENT_PUBLIC)
+        assert "Earlier fragment" in html and "Later fragment" not in html, html
+        assert (FRAGMENT_PRIVATE in html) == editor, html
+        return html
+
     for name, requested, expected in (
         ("FixtureUnderlayOnly", None, UNDERLAY_TEXT),
         ("FixtureShadowed", None, SHADOW_TEXT),
@@ -540,6 +553,14 @@ def revision_scenarios(wiki, directory, case):
         "/FixturePolicyControlled?action=raw", status=403, content_type="text/html",
         absent=(POLICY_TEXT.strip(),))[0])
     case("rpc2.request_policy", rpc, "FixturePolicyControlled", 1, denied)
+    case("html.rpc.historical_public", fragment_rpc)
+    case("html.rpc.historical_editor", fragment_rpc, True)
+    case("html.browser.historical_public", lambda: wiki.page(
+        "/FixtureFragment?action=recall&rev=1", markers=("Earlier fragment", FRAGMENT_PUBLIC),
+        absent=(FRAGMENT_PRIVATE, "Later fragment"))[0])
+    case("html.browser.historical_editor", lambda: wiki.page(
+        "/FixtureFragment?action=recall&rev=1", cookie=wiki.editor,
+        markers=("Earlier fragment", FRAGMENT_PUBLIC, FRAGMENT_PRIVATE), absent=("Later fragment",))[0])
     case("rpc1.binary_revision", legacy_rpc)
     case("storage.raw_reads_preserve_content", lambda: equal(
         (page_files(directory), page_files(underlay)), before) == before)

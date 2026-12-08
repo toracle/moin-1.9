@@ -1139,7 +1139,7 @@ class Page(object):
         content_only = keywords.get('content_only', 0)
         omit_footnotes = keywords.get('omit_footnotes', 0)
         content_id = keywords.get('content_id', 'content')
-        do_cache = keywords.get('do_cache', 1)
+        do_cache = keywords.get('do_cache', 1) and not getattr(request, '_skip_render_cache', False)
         send_special = keywords.get('send_special', False)
         print_mode = keywords.get('print_mode', 0)
         if print_mode:

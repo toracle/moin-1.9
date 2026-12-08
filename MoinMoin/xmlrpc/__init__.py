@@ -541,7 +541,9 @@ class XmlRpcBase:
             return self.noSuchPageFault()
 
         # Render page into a buffer
-        result = self.request.redirectedOutput(page.send_page, content_only=1)
+        from MoinMoin.wiki_html import capture_html_fragment
+
+        result = capture_html_fragment(page)
 
         # Return rendered page
         if self.version == 2:

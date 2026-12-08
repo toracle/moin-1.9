@@ -90,6 +90,11 @@ class Wiki:
             raise RevisionNotFound(page_name, number)
         return revision
 
+    def render_revision(self, page_name, number=None, *, actor, renderer):
+        """Pass an authorized revision to renderer(page_name, revision, actor=actor)."""
+        revision = self.read_revision(page_name, number, actor=actor)
+        return renderer(page_name, revision, actor=actor)
+
     def update_revision(self, page_name, text, *, expected_revision, actor, comment=''):
         """Replace an existing revision and return the newly stored revision.
 

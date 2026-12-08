@@ -14,7 +14,7 @@ The runner archives upstream `8c6341e92bce1049214cd3abfdd0f29351480176`. The pin
 
 The runner compares status, redirect location, media headers, selected HTML markers, exact raw and attachment bytes, XML-RPC values and faults, and SHA-256 manifests of current pointers, revision data, and attachments. Normalization removes the ephemeral origin from local redirects and search URLs, compares uncompressed binary differences, and omits timestamps from newly produced recent-change summaries. Dates read from the shared seed are compared exactly. Both engines must meet the assertions. The per-engine JSON inventories and results stay in the output directory.
 
-On Python 3.15.2 and the pinned Python 2.7.18 baseline, 109 normal cases, 34 raw-revision cases, two RPC-disabled cases, two local-mail cases, and three headless-edit reopen cases passed. All seven legacy reopen assertions passed. The runner also verifies direct Python reads and edits from the clean-installed wheel and exercises the revision contract across both stores.
+On Python 3.15.2 and the pinned Python 2.7.18 baseline, 109 normal cases, 38 revision cases, two RPC-disabled cases, two local-mail cases, and three headless-edit reopen cases passed. All seven legacy reopen assertions passed. The runner also verifies direct Python reads, edits, and HTML fragments from the clean-installed wheel and exercises the revision contract across both stores.
 
 After the installed run, the original WSGI engine reopens the port's browser edit, attachment upload, reverted and deleted pages, merged text, and sync tag, and reads the original Unicode revision. The reopen process uses a fresh derived-cache directory. The separate [migration round trip](port-fixtures/run.sh) also checks both runtime directions, including the legacy engine reopening a newly written XML-RPC2 revision.
 
@@ -34,6 +34,19 @@ first = wiki.read_revision("한글문서", 1, actor=actor)
 A `Revision` carries `number` and `text`. The API raises `ReadDenied` when the applicable policy denies access and `RevisionNotFound` when a permitted lookup finds no revision. The default file adapter reuses Moin's page, account and ACL implementations. Custom policy and group plugins using HTTP-specific context features are outside the verified headless profile. Embedders can supply a store and authorization policy using `Wiki(store, may_read=policy)`.
 
 Browser `raw` and XML-RPC `getPage` and `getPageVersion` use the same read operation with the original request's permission policy. The HTTP fixture checks request-dependent custom policy, underlay selection, numeric legacy revision selectors, browser CRLF and MIME, and RPC faults and binary payloads.
+
+## Headless HTML fragments
+
+```python
+from MoinMoin.wiki_html import FilesystemHtmlRenderer
+
+render_html = FilesystemHtmlRenderer(cfg, script_root="/wiki")
+fragment = wiki.render_revision("한글문서", 1, actor=actor, renderer=render_html)
+```
+
+Supply the same filesystem configuration used to open the wiki. `script_root` sets the mount path for generated page links. Wiki authorizes the requested revision before passing its source to the renderer. `FilesystemHtmlRenderer` uses Moin's page formatter and checks included pages against the same actor's ACLs. The verified profile covers ordinary wiki text, headings, page links, and named `Include` pages. Render-cache writes are disabled for this headless presentation context. Some legacy parsers and plugins require HTTP or theme objects and remain specific to the web deployment.
+
+A renderer is any callable that accepts `(page_name, revision, actor=actor)`. An embedding app can supply its own renderer for a custom store or for SQLite. XML-RPC HTML uses the same fragment capture with its existing request context, while the browser continues to render the full page and theme.
 
 ## Conditional Python edits
 
