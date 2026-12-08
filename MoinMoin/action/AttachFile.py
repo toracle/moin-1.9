@@ -600,7 +600,7 @@ def _do_multifile(pagename, request):
 def _get_files(request, pagename):
     attach_dir = getAttachDir(request, pagename)
     if os.path.isdir(attach_dir):
-        files = [fn.decode(config.charset) for fn in os.listdir(attach_dir)]
+        files = [os.fsdecode(fn) for fn in os.listdir(attach_dir)]
         files.sort()
     else:
         files = []
@@ -1002,7 +1002,7 @@ def _do_box(pagename, request):
 
         # TODO: fix the encoding here, plain 8 bit is not allowed according to the RFCs
         # There is no solution that is compatible to IE except stripping non-ascii chars
-        filename_enc = filename.encode(config.charset)
+        filename_enc = filename.encode(config.charset).decode('latin-1')
 
         # for dangerous files (like .html), when we are in danger of cross-site-scripting attacks,
         # we just let the user store them to disk ('attachment').
@@ -1044,7 +1044,7 @@ def _do_get(pagename, request):
 
         # TODO: fix the encoding here, plain 8 bit is not allowed according to the RFCs
         # There is no solution that is compatible to IE except stripping non-ascii chars
-        filename_enc = filename.encode(config.charset)
+        filename_enc = filename.encode(config.charset).decode('latin-1')
 
         # for dangerous files (like .html), when we are in danger of cross-site-scripting attacks,
         # we just let the user store them to disk ('attachment').

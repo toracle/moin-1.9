@@ -1096,7 +1096,7 @@ class Page(object):
             if content_disposition:
                 # TODO: fix the encoding here, plain 8 bit is not allowed according to the RFCs
                 # There is no solution that is compatible to IE except stripping non-ascii chars
-                filename_enc = "%s.txt" % self.page_name.encode(config.charset)
+                filename_enc = (self.page_name + ".txt").encode(config.charset).decode("latin-1")
                 dispo_string = '%s; filename="%s"' % (content_disposition, filename_enc)
                 request.headers['Content-Disposition'] = dispo_string
         else:

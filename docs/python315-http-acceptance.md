@@ -1,0 +1,91 @@
+# Moin 1.9 HTTP acceptance and migration
+
+A reader or editor should be able to use an installed Python 3.15 wiki over HTTP, with the same persisted content, access decisions, and client-visible responses as upstream 1.9.
+
+## Reproduce
+
+Build and install the Python 3.15 wheel in a clean virtual environment using the [port plan](python315-port-plan.md). From that checkout, run:
+
+```sh
+bash docs/port-fixtures/acceptance.sh "$scratch/installed/bin/python" "$scratch/http-results"
+```
+
+The runner archives upstream `8c6341e92bce1049214cd3abfdd0f29351480176`. The pinned Python 2.7.18 Docker image runs with networking disabled and a read-only source mount. It creates one disposable legacy seed with synthetic accounts, a group, Unicode page revisions, a binary attachment, and a sync tag created through the original merge API. Both engines receive independent copies of that seed. Both serve the distributable `moin.wsgi` through the standard-library WSGI HTTP server on an ephemeral loopback port. The installed interpreter runs in isolation and the fixture verifies the import path is in its site-packages. A named synthetic wiki configuration enables XML-RPC and sets the front page and action prefix. A second profile restores the upstream XML-RPC exclusion. The mail-enabled profile runs Moin's configured sendmail command with a local file capture as its transport. The tests use no persistent wiki or external services.
+
+The runner compares status, redirect location, media headers, selected HTML markers, exact raw and attachment bytes, XML-RPC values and faults, and SHA-256 manifests of current pointers, revision data, and attachments. Normalization removes the ephemeral origin from local redirects and search URLs, compares uncompressed binary differences, and omits timestamps from newly produced recent-change summaries. Dates read from the shared seed are compared exactly. Both engines must meet the assertions. The per-engine JSON inventories and results stay in the output directory.
+
+On Python 3.15.2 and the pinned Python 2.7.18 baseline, 109 normal cases, two RPC-disabled cases, and two local-mail cases passed. All seven legacy reopen assertions passed.
+
+After the installed run, the original WSGI engine reopens the port's browser edit, attachment upload, reverted and deleted pages, merged text, and sync tag, and reads the original Unicode revision. The reopen process uses a fresh derived-cache directory. The separate [migration round trip](port-fixtures/run.sh) also checks both runtime directions, including the legacy engine reopening a newly written XML-RPC2 revision.
+
+## Routes and discovery
+
+| Route or dispatch path | Evidence |
+| --- | --- |
+| Root and page paths, UTF-8 names, canonical underscore redirect, missing page, GET and HEAD | HTTP status, content, redirect and ACL cases |
+| Configured `/action/<name>/<page>?action=<name>` | Raw content through the configured prefix. Action selection still comes from the request arguments |
+| Query/form dispatch and unknown actions | Normal reads, real submitted forms, and unknown action message |
+| `/moin_static1911/*`, `/favicon.ico`, `/robots.txt` | HTTP assets with representative PNG, icon and robots response. Other assets and custom static mappings are untested |
+| `/?action=xmlrpc2` and `/?action=xmlrpc` | XML-RPC2 API cases below, XML-RPC1 version probe, and disablement of both routes. XML-RPC1 payload compatibility beyond the version probe is untested |
+| Dynamic wiki and shared action/XML-RPC plugins | One synthetic wiki-local plugin of each kind is discovered and invoked. Shared plugin directories, third-party plugins and name collisions are untested |
+| Configuration and middleware | Single-wiki synthetic config, bundled static middleware, and default auth. Farm selection, proxy rewriting, non-root WSGI mounts, host/crawler policies and surge controls remain untested |
+| Alternate launchers | CGI, FastCGI, SCGI, AJP, and production mod_wsgi hosting remain untested. Coverage uses the shipped WSGI script with a loopback WSGI server |
+
+The source inventory follows `wsgiapp.run` and `handle_action`, `action.names` plus the built-in action package, `wikiutil.getPlugins`, `XmlRpcBase.dispatch`, and `XmlRpc2`. Runtime captures confirm both engines discover the same names. The upstream source provides eight core action names and 51 action modules, with `refresh` in both lists. The enabled test configuration registers 57 action names including one fixture action, with `CopyPage` and `MyPages` still excluded. The XML-RPC surface has 34 methods and six shipped plugin names. The fixture adds one RPC plugin. `system_multicall` is exposed on the wire as `system.multicall`; the dispatcher normalizes dots to underscores.
+
+## Action coverage
+
+| Actions | Scenario or test limit |
+| --- | --- |
+| `show`, `recall`, `raw`, `format`, `content`, `print`, `refresh`, `goto` | Page rendering, raw carriage returns, old revision, plain text, content rendering, refresh and redirect |
+| `diff`, `info` | Unicode revision diff and revision history |
+| `AttachFile` | List, download, and multipart upload. Archive extraction, rename/move/delete UI, viewers and drawing editors are separate paths |
+| `edit`, `RenamePage`, `revert`, `DeletePage`, `Save` | Ticketed browser content updates and lifecycle. Save checks downloadable name and raw bytes. Subpage mutations and GUI editor are untested |
+| `newpage`, `supplementation` | Editor navigation. Template expansion and translated discussion names are untested |
+| `fullsearch`, `LikePages`, `LocalSiteMap`, `links`, `titleindex` | Built-in search, link discovery and indexes. Xapian, full search options and large indexes are untested |
+| `sitemap`, `rss_rc`, `sisterpages` | Site, feed and peer enumeration responses. Peer transport is untested |
+| `login`, `logout`, `userprefs`, `bookmark`, `quicklink`, `quickunlink` | Local login form, cookie session/logout, preferences form and user-data updates. Settings submission and other preference plugins are untested |
+| `subscribe`, `unsubscribe`, `SubscribeUser`, `recoverpass` | Mail-disabled behavior, subscription changes, authorized subscription form, local capture of recovery mail, token redemption and login with the new password. SMTP/Jabber notification delivery is untested |
+| `backup`, `newaccount` | Default access gates, an authorized backup of one fixture file, and superuser creation of an account that can log in |
+| `CopyPage`, `MyPages` | Default exclusions confirmed. Copy workflow and custom MyPages security policy are untested |
+| `showtags` | Pre-existing legacy tag and newly written synchronization tag through the ordinary display action |
+| `Load`, `PackagePages` | Browser upload of a Unicode page and ZIP export with its package manifest, selected page, and attachment. Package installation is untested |
+| `Despam` | Untested bulk revert and spam cleanup workflow |
+| `RenderAsDocbook`, `SlideShow`, `SpellCheck`, `chart` | Untested. Rendering/formatting fixtures, slideshow content, dictionary, and chart dependency/data are separate setups |
+| `SyncPages`, `pollsistersites` | Untested. These actions initiate requests to another wiki; the direct sync API can use a local synthetic peer identity |
+| `anywikidraw`, `twikidraw`, `fckdialog` | Untested legacy drawing clients and editor dialogs |
+| `cache` | Untested. Requires an ordinary producer of a generated cache object and its emitted link |
+| `language_setup` | Untested. System page package and superuser setup are outside the installed synthetic wiki |
+| `serveopenid` | Untested external identity dependency and provider configuration |
+| `thread_monitor`, `userprofile` | Untested maintenance and administrative surfaces. No thread dump or privileged profile mutation is requested by this fixture |
+| `FixtureAction` | Temporary wiki-local plugin discovered and called through the normal dispatcher |
+
+### Action subroutes
+
+| Action selector | Discovered entries and limits |
+| --- | --- |
+| `AttachFile` `do` | `upload_form`, `upload`, and `get` exercised. `attachment_move`, `box`, `del`, `install`, `move`, `multifile`, `unzip`, and `view` remain untested |
+| `backup` `do` | Form and `backup` download exercised |
+| `cache` `do` | `get` and `remove` are untested. Each relies on an application-produced cache key |
+| `fckdialog` `dialog` | `attachment`, `image`, `link`, `macro`, `macrolist`, and `pagelist` are inventoried as legacy editor UI |
+| `userprefs` `sub` and `handler` | `prefs` form exercised. `changepass`, `notification`, `oid`, `oidserv`, `suid`, and settings submission handlers are untested |
+| `recoverpass` form fields | Form display, `account_sendmail`, and token/password submission exercised with local mail capture |
+
+## XML-RPC2 coverage
+
+| Methods or plugins | Scenario or test limit |
+| --- | --- |
+| `getRPCVersionSupported`, `getMoinVersion`, `system.multicall` | Versions and authenticated call batching |
+| `getAuthToken`, `applyAuthToken`, `deleteAuthToken`, `getUserProfile` | Good and bad credentials, scoped use, revocation, and stable profile fields. Dynamic token values are asserted and omitted from comparison |
+| `getJabberAuthToken`, `getUserLanguageByJID`, `getBotTranslations` | Synthetic JID and configured shared secret, lookup fallback and shipped translation values. Live Jabber integration is untested |
+| `getPage`, `getPageVersion`, `getPageHTML`, `getPageHTMLVersion`, `getPageInfo`, `getPageInfoVersion` | Unicode text and HTML, revision data, absent page and ACL faults |
+| `getProcessingInstruction`, `getProcessingInstructionVersion` | Current and historical page metadata lookup |
+| `getAllPages`, `getAllPagesEx`, `getRecentChanges`, `listLinks`, `searchPages`, `searchPagesEx` | Visible pages, revision option, recent edits, link data and built-in search |
+| `putPage`, `renamePage`, `revertPage` | Persisted contents, rename provenance, revision recovery. The migration runner also checks denied writes |
+| `listAttachments`, `getAttachment`, `putAttachment`, `deleteAttachment` | Listed names, exact binary bytes, upload and removal |
+| `interwikiName`, `getDiff`, `mergeDiff` | Persisted identifier format, binary diff and unchanged fault, merge and sync tag. Multi-wiki negotiation and conflict resolution are untested |
+| `HelloWorld`, `WhoAmI`, `UpdateGroup`, `putClientInfo` | Sample response, authenticated identity, group page mutation, and local usage log |
+| `ProcessMail`, `RemoteScript` | Inventoried. The fixture excludes mail ingestion and remote script execution |
+| `FixtureEcho`, unknown method | Temporary wiki-local plugin dispatch and the unknown-method fault |
+
+Production follow-up requires a representative sanitized configuration and data copy, including deployed underlay, external authentication, custom plugins, and long-lived caches. The default fixture has no live wiki access or external side effects.

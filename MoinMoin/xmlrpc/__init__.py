@@ -916,7 +916,7 @@ class XmlRpcBase:
 
         # use lambda to defer execution in the next lines
         if from_rev is None:
-            oldcontents = lambda: ""
+            oldcontents = lambda: b""
         else:
             oldpage = Page(self.request, pagename, rev=from_rev)
             oldcontents = lambda: oldpage.get_raw_body_str()
@@ -938,7 +938,7 @@ class XmlRpcBase:
                 return xmlrpc_client.Fault("INVALID_TAG", "The used tag is incorrect because the normalised name does not match.")
 
         newcontents = newcontents()
-        conflict = wikiutil.containsConflictMarker(newcontents)
+        conflict = wikiutil.containsConflictMarker(newcontents.decode("utf-8"))
         diffblob = xmlrpc_client.Binary(compress(textdiff(oldcontents(), newcontents)))
 
         return {"conflict": conflict, "diff": diffblob, "diffversion": 1, "current": currentpage.get_real_rev()}
@@ -1011,7 +1011,7 @@ class XmlRpcBase:
         basepage = Page(self.request, pagename, rev=(delta_remote_rev or 0))
 
         # generate the new page revision by applying the diff
-        newcontents = patch(basepage.get_raw_body_str(), decompress(str(diff)))
+        newcontents = patch(basepage.get_raw_body_str(), decompress(diff.data))
         #print "Diff against %r" % basepage.get_raw_body_str()
 
         # write page

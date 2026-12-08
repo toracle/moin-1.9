@@ -25,7 +25,7 @@ def diff(a, b):
         Note that you can pass arrays of strings as well.
         This might give you better results for text files. """
     if not a:
-        s = "".join(b)
+        s = b"".join(b)
         return s and (struct.pack(BDIFF_PATT, 0, 0, len(s)) + s)
 
     bin = []
@@ -35,13 +35,13 @@ def diff(a, b):
     for i in a: p.append(p[-1] + len(i))
 
     for am, bm, size in difflib.SequenceMatcher(None, a, b).get_matching_blocks():
-        s = "".join(b[lb:bm])
+        s = b"".join(b[lb:bm])
         if am > la or s:
             bin.append(struct.pack(BDIFF_PATT, p[la], p[am], len(s)) + s)
         la = am + size
         lb = bm + size
 
-    return "".join(bin)
+    return b"".join(bin)
 
 def textdiff(a, b):
     """ A diff function optimised for text files. Works with binary files as well. """
@@ -56,7 +56,7 @@ def patchtext(bin):
         pos += BDIFF_PATT_SIZE
         t.append(bin[pos:pos + l])
         pos += l
-    return "".join(t)
+    return b"".join(t)
 
 def patch(a, bin):
     """ Patches the string a with the binary patch bin. """
@@ -73,14 +73,13 @@ def patch(a, bin):
         c += 1
     r.append(a[last:])
 
-    return "".join(r)
+    return b"".join(r)
 
 def test():
-    a = ("foo\n" * 30)
-    b = ("  fao" * 30)
-
-    a = file(r"test.1").read()
-    b = file(r"test.2").read()
+    with open("test.1", "rb") as source:
+        a = source.read()
+    with open("test.2", "rb") as source:
+        b = source.read()
     a = a.splitlines(1)
     b = b.splitlines(1)
 
@@ -88,6 +87,6 @@ def test():
     z = compress(d)
     print(repr(patchtext(d)))
     print(repr(d))
-    print("".join(b) == patch("".join(a), d))
+    print(b"".join(b) == patch(b"".join(a), d))
     print(len(d), len(z))
 

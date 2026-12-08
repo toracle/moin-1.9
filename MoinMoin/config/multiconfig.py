@@ -506,7 +506,7 @@ class ConfigFunctionality(object):
         try:
             iwid = self.meta_dict['IWID']
         except KeyError:
-            iwid = util.random_string(16).encode("hex") + "-" + str(int(time.time()))
+            iwid = util.random_string(16).encode('latin-1').hex() + '-' + str(int(time.time()))
             self.meta_dict['IWID'] = iwid
             self.meta_dict.sync()
 

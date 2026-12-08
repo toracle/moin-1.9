@@ -196,7 +196,7 @@ def clean_input(text, max_len=201):
         replace CR, LF, TAB by whitespace
         delete control chars
 
-        @param text: unicode text to clean (if we get str, we decode)
+        @param text: text to clean (bytes are decoded using the wiki charset)
         @rtype: unicode
         @return: cleaned text
     """
@@ -205,9 +205,7 @@ def clean_input(text, max_len=201):
     if length == 0 or length > max_len:
         return ''
     else:
-        if isinstance(text, str):
-            # the translate() below can ONLY process unicode, thus, if we get
-            # str, we try to decode it using the usual coding:
+        if isinstance(text, bytes):
             text = text.decode(config.charset)
         return text.translate(config.clean_input_translation_map)
 

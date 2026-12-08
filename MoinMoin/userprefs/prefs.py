@@ -288,8 +288,7 @@ space between words. Group page name is not allowed.""", wiki=True) % wikiutil.e
         from MoinMoin import i18n
         _ = self._
         cur_lang = self.request.user.valid and self.request.user.language or ''
-        langs = list(i18n.wikiLanguages().items())
-        langs.sort(lambda x, y: cmp(x[1]['x-language'], y[1]['x-language']))
+        langs = sorted(i18n.wikiLanguages().items(), key=lambda lang: lang[1]['x-language'])
         options = [('', _('<Browser setting>'))]
         for lang in langs:
             name = lang[1]['x-language']
@@ -374,8 +373,7 @@ space between words. Group page name is not allowed.""", wiki=True) % wikiutil.e
 
             # boolean user options
             bool_options = []
-            checkbox_fields = self.cfg.user_checkbox_fields
-            checkbox_fields.sort(lambda a, b: cmp(a[1](_), b[1](_)))
+            checkbox_fields = sorted(self.cfg.user_checkbox_fields, key=lambda field: field[1](_))
             for key, label in checkbox_fields:
                 if not key in self.cfg.user_checkbox_remove:
                     bool_options.extend([

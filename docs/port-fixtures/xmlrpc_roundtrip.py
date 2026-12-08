@@ -75,6 +75,9 @@ def run(mode, directory, installed=False):
         for name in ("FixtureMember", "FixtureOutsider"):
             account = user.User(context, name=name, password=PASSWORD)
             account.email = name.lower() + "@example.invalid"
+            if name == "FixtureMember":
+                account.jid = "fixture-member@example.invalid"
+                account.language = "ko"
             account.save()
 
     server = make_server("127.0.0.1", 0, app)

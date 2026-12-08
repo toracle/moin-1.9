@@ -392,10 +392,10 @@ class Tag(object):
     def __repr__(self):
         return "<Tag normalised_pagename=%r remote_wiki=%r remote_rev=%r current_rev=%r>" % (getattr(self, "normalised_name", "UNDEF"), self.remote_wiki, self.remote_rev, self.current_rev)
 
-    def __cmp__(self, other):
+    def __lt__(self, other):
         if not isinstance(other, Tag):
             return NotImplemented
-        return cmp(self.current_rev, other.current_rev)
+        return self.current_rev < other.current_rev
 
 
 class AbstractTagStore(object):
@@ -458,18 +458,16 @@ class PickleTagStore(AbstractTagStore):
     def load(self):
         """ Loads the tags from the data file. """
         try:
-            datafile = file(self.filename, "rb")
-            self.tags = pickle.load(datafile)
-        except (IOError, EOFError):
+            with open(self.filename, "rb") as datafile:
+                self.tags = pickle.load(datafile, encoding="utf-8")
+        except (OSError, EOFError):
             self.tags = []
-        else:
-            datafile.close()
 
     def commit(self):
         """ Writes the memory contents to the data file. """
-        datafile = file(self.filename, "wb")
-        pickle.dump(self.tags, datafile, pickle.HIGHEST_PROTOCOL)
-        datafile.close()
+        with open(self.filename, "wb") as datafile:
+            # Sync tags survive a rollback to the Python 2.7 engine.
+            pickle.dump(self.tags, datafile, protocol=2)
 
     # public methods ---------------------------------------------------
     def add(self, **kwargs):
