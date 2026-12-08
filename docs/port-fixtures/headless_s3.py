@@ -14,6 +14,8 @@ from botocore.exceptions import ClientError, ConnectionClosedError, EndpointConn
 from MoinMoin import wiki, wiki_bootstrap, wiki_s3
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from headless_fragment import may_update as may_update_fragment  # noqa: E402
+from headless_fragment import seed_fragments, verify_fragments  # noqa: E402
 from headless_policy import READER, seed_protected_page, verify_protected_reads  # noqa: E402
 sys.path.pop(0)
 
@@ -122,6 +124,14 @@ def protected_reads(endpoint):
         wiki_s3.S3Store(BUCKET + "-absent", prefix=prefix, client=client_at(endpoint)),
         OSError,
     )
+
+
+def rendered_fragments(endpoint):
+    prefix = "fragment"
+    seed_fragments(wiki_s3.S3Store(
+        BUCKET, prefix=prefix, client=client_at(endpoint), may_update=may_update_fragment,
+    ))
+    verify_fragments(wiki_s3.S3Store(BUCKET, prefix=prefix, client=client_at(endpoint)))
 
 
 def race(endpoint):
@@ -252,9 +262,10 @@ if __name__ == "__main__":
     client.create_bucket(Bucket=BUCKET)
     revisions(endpoint)
     protected_reads(endpoint)
+    rendered_fragments(endpoint)
     race(endpoint)
     failed_publication(endpoint)
     lost_ack(endpoint)
     retry_and_reconcile(endpoint)
     history_read_cost(endpoint)
-    print("Installed S3 adapter passed revision, protected reads, CAS race, orphan, retry, and lost acknowledgement checks")
+    print("Installed S3 adapter passed revision, protected reads, HTML, CAS race, orphan, retry, and lost acknowledgement checks")
