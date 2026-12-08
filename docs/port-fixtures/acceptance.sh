@@ -23,7 +23,7 @@ legacy '
     python -B /test/http_acceptance.py legacy /tmp/seed seed-sync >/dev/null
     tar -C /tmp -cf - seed
 ' > "$scratch/seed.tar"
-for profile in normal disabled-rpc local-mail; do
+for profile in normal raw-revisions disabled-rpc local-mail; do
     legacy "tar -xf - -C /tmp; python -B /test/http_acceptance.py legacy /tmp/seed $profile" \
         < "$scratch/seed.tar" > "$results/legacy-$profile.json"
     mkdir "$scratch/$profile"

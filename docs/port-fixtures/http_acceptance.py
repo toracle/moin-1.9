@@ -41,6 +41,13 @@ sys.path.pop(0)
 PUBLIC = "FixturePublic"
 PUBLIC_TEXT = u"Fixture acceptance marker. See [[FixtureGroup]].\n"
 COOKIE = "MOIN_SESSION_portfixture="
+REVISION_EPOCH = 1000000000
+REVISION_PAGE = u"합성리비전"
+REVISION_FIRST = u"공개였던 첫 번째 원문\n"
+REVISION_CURRENT = u"#acl FixtureEditor:read,write All:\n현재 제한된 두 번째 원문\n"
+UNDERLAY_TEXT = u"기본 레이어 본문\n"
+SHADOW_TEXT = u"로컬 레이어 본문\n"
+DELETED_TEXT = u"삭제 전 원문\n"
 
 
 def application(directory, deployment, profile):
@@ -69,6 +76,8 @@ def application(directory, deployment, profile):
 
     if profile == "disabled-rpc":
         Config.actions_excluded = DefaultConfig.actions_excluded
+    elif profile == "raw-revisions":
+        Config.data_underlay_dir = os.path.join(directory, "underlay")
     elif profile == "reopen":
         # Derived request caches have their own compatibility boundary.
         # Reopen the wiki's persisted pages, attachments, users and sync tags.
@@ -205,6 +214,10 @@ def scenarios(wiki, directory, profile):
         disabled = {"faultCode": 1, "faultString": "This moin wiki does not allow xmlrpc method calls."}
         case("config.xmlrpc2_disabled", lambda: equal(wiki.wire("getRPCVersionSupported"), disabled))
         case("config.xmlrpc1_disabled", lambda: equal(wiki.wire("getRPCVersionSupported", version=1), disabled))
+        return cases
+
+    if profile == "raw-revisions":
+        revision_scenarios(wiki, directory, case)
         return cases
 
     if profile == "reopen":
@@ -397,6 +410,99 @@ def page_info(row, keep_date=True):
     if keep_date:
         row["lastModified"] = date.value
     return row
+
+
+def write_revision_fixture(directory):
+    """Lay out synthetic revisions using the persisted current-pointer format."""
+    underlay = os.path.join(directory, "underlay")
+    entries = (
+        (directory, REVISION_PAGE, 2, {1: REVISION_FIRST, 2: REVISION_CURRENT}),
+        (underlay, "FixtureUnderlayOnly", 1, {1: UNDERLAY_TEXT}),
+        (underlay, "FixtureShadowed", 1, {1: UNDERLAY_TEXT}),
+        (directory, "FixtureShadowed", 2, {2: SHADOW_TEXT}),
+        (directory, "FixtureDeletedOnly", 2, {1: DELETED_TEXT}),
+        (underlay, "FixtureDeletedShadow", 1, {1: UNDERLAY_TEXT}),
+        (directory, "FixtureDeletedShadow", 2, {1: DELETED_TEXT}),
+    )
+    for layer, name, current, revisions in entries:
+        page_dir = os.path.join(layer, "pages", wikiutil.quoteWikinameFS(name))
+        revisions_dir = os.path.join(page_dir, "revisions")
+        os.makedirs(revisions_dir)
+        with open(os.path.join(page_dir, "current"), "wb") as target:
+            target.write(("%08d\n" % current).encode("ascii"))
+        for rev, body in sorted(revisions.items()):
+            path = os.path.join(revisions_dir, "%08d" % rev)
+            with open(path, "wb") as target:
+                target.write(body.replace("\n", "\r\n").encode("utf-8"))
+            timestamp = REVISION_EPOCH + rev
+            os.utime(path, (timestamp, timestamp))
+
+
+def revision_scenarios(wiki, directory, case):
+    wiki.editor = wiki.wire("getAuthToken", EDITOR, PASSWORD)
+    assert wiki.editor and not isinstance(wiki.editor, dict), wiki.editor
+    denied = {"faultCode": 1, "faultString": "You are not allowed to read this page."}
+    missing = {"faultCode": 1, "faultString": "No such page was found."}
+    underlay = os.path.join(directory, "underlay")
+    before = (page_files(directory), page_files(underlay))
+
+    def raw(name, requested, body, status=200, cookie=None, mimetype="text/plain"):
+        path = "/" + quote(name.encode("utf-8")) + "?action=raw"
+        if requested is not None:
+            path += "&rev=%d" % requested
+        if mimetype != "text/plain":
+            path += "&mimetype=" + quote(mimetype)
+        headers = {"Cookie": COOKIE + cookie} if cookie else None
+        received_status, response_headers, received = wiki.request(path, headers=headers)
+        expected = body.replace("\n", "\r\n").encode("utf-8")
+        equal(received_status, status)
+        equal(received, expected)
+        content_type = response_headers.get("content-type", "").lower()
+        equal(content_type.split(";")[0], mimetype)
+        last_modified = response_headers.get("last-modified")
+        # Page assigns last_modified on its context, but neither runtime sends
+        # the header through the shipped WSGI entry point.
+        equal(last_modified, None)
+        return [status, content_type, last_modified, hashlib.sha256(received).hexdigest()]
+
+    def legacy_rpc():
+        result = wiki.wire("getPageVersion", "FixtureUnderlayOnly", 1, version=1)
+        assert isinstance(result, rpc_wire.Binary), result
+        return equal(result.data.decode("utf-8"), UNDERLAY_TEXT)
+
+    def rpc(name, requested, expected):
+        return equal(wiki.wire("getPageVersion", name, requested), expected)
+
+    for name, requested, expected in (
+        ("FixtureUnderlayOnly", None, UNDERLAY_TEXT),
+        ("FixtureShadowed", None, SHADOW_TEXT),
+        ("FixtureShadowed", 1, missing),
+        ("FixtureDeletedOnly", None, missing),
+        ("FixtureDeletedOnly", 1, DELETED_TEXT),
+        ("FixtureDeletedOnly", 2, missing),
+        ("FixtureDeletedShadow", None, UNDERLAY_TEXT),
+        ("FixtureDeletedShadow", 1, UNDERLAY_TEXT),
+        ("FixtureMissing", None, missing),
+    ):
+        label = name + "." + ("current" if requested is None else str(requested))
+        exists = expected != missing
+        raw_text = expected if exists else "Page %s not found." % name
+        case("raw." + label, raw, name, requested, raw_text, status=200 if exists else 404)
+        case("rpc2." + label, rpc, name, requested, expected)
+
+    case("raw.unicode_current", raw, REVISION_PAGE, None, REVISION_CURRENT, cookie=wiki.editor)
+    case("raw.unicode_history", raw, REVISION_PAGE, 1, REVISION_FIRST, cookie=wiki.editor,
+         mimetype="text/x-wiki")
+    case("rpc2.unicode_current", lambda: equal(
+        wiki.as_user("getPageVersion", REVISION_PAGE, None), REVISION_CURRENT))
+    case("rpc2.unicode_history", lambda: equal(wiki.as_user("getPageVersion", REVISION_PAGE, 1), REVISION_FIRST))
+    case("raw.current_acl_applies_to_history", lambda: wiki.page(
+        "/" + quote(REVISION_PAGE.encode("utf-8")) + "?action=raw&rev=1", status=403,
+        content_type="text/html", absent=(REVISION_FIRST.strip(),))[0])
+    case("rpc2.current_acl_applies_to_history", lambda: equal(wiki.wire("getPageVersion", REVISION_PAGE, 1), denied))
+    case("rpc1.binary_revision", legacy_rpc)
+    case("storage.raw_reads_preserve_content", lambda: equal(
+        (page_files(directory), page_files(underlay)), before) == before)
 
 
 def check_html(html, marker):
@@ -714,9 +820,11 @@ def inventory(cfg):
 
 def main(deployment, directory, profile):
     assert deployment in ("legacy", "installed") and profile in (
-        "normal", "disabled-rpc", "local-mail", "seed-sync", "reopen")
+        "normal", "raw-revisions", "disabled-rpc", "local-mail", "seed-sync", "reopen")
     assert profile not in ("seed-sync", "reopen") or deployment == "legacy"
     app = application(directory, deployment, profile)
+    if profile == "raw-revisions":
+        write_revision_fixture(directory)
     write_plugins(directory)
     server = make_server("127.0.0.1", 0, app)
     thread = Thread(target=server.serve_forever)

@@ -6,7 +6,7 @@ import sys
 
 def compare(directory):
     problems = []
-    for profile in ("normal", "disabled-rpc", "local-mail"):
+    for profile in ("normal", "raw-revisions", "disabled-rpc", "local-mail"):
         legacy, installed = (
             json.loads((directory / f"{side}-{profile}.json").read_text())
             for side in ("legacy", "installed")
