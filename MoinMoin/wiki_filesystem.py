@@ -7,7 +7,10 @@ import re
 from MoinMoin import i18n, user
 from MoinMoin.Page import Page, RootPage
 from MoinMoin.util.clock import Clock
-from MoinMoin.wiki import AuthenticatedActor, ReadDenied, Revision, Wiki
+from MoinMoin.wiki import (
+    AuthenticatedActor, ReadDenied, Revision, RevisionConflict, SaveRejected,
+    Wiki, WriteDenied, WriteFailed,
+)
 
 
 class FilesystemStore:
@@ -27,6 +30,27 @@ class FilesystemStore:
         page.rev = number
         return Revision(number, page.get_raw_body())
 
+    def update_revision(self, page_name, text, expected_revision, *, actor, comment):
+        from MoinMoin.PageEditor import PageEditor
+
+        context = _FilesystemContext(self.cfg, actor)
+        try:
+            editor = PageEditor(context, page_name, do_editor_backup=False)
+            number, text = editor.saveRevision(text, expected_revision, comment=comment)
+        except ReadDenied as exc:
+            raise WriteDenied(*exc.args) from exc
+        except PageEditor.AccessDenied as exc:
+            raise WriteDenied(exc.message) from exc
+        except PageEditor.EditConflict as exc:
+            raise RevisionConflict(*exc.message) from exc
+        except PageEditor.CouldNotLock as exc:
+            raise WriteFailed(exc.message) from exc
+        except OSError as exc:
+            raise WriteFailed(str(exc)) from exc
+        except PageEditor.SaveError as exc:
+            raise SaveRejected(exc.message) from exc
+        return Revision(number, text)
+
 
 def read_request_revision(request, page_name, number):
     """Use an existing request's policy and legacy revision selector."""
@@ -39,6 +63,9 @@ class _FilesystemContext:
     """The non-HTTP inputs used by Page, User and the wiki group formatter."""
 
     page = None
+    remote_addr = ''
+    isSpiderAgent = False
+    url = ''
 
     def __init__(self, cfg, actor=None):
         self.cfg = cfg
@@ -69,6 +96,10 @@ class _FilesystemContext:
     @cached_property
     def groups(self):
         return self.cfg.groups(self)
+
+    @cached_property
+    def dicts(self):
+        return self.cfg.dicts(self)
 
     def setPragma(self, key, value):
         self.pragma[key.lower()] = value

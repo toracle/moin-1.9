@@ -63,7 +63,7 @@ Python 애플리케이션이 설치된 Moin 라이브러리를 사용해 기존 
 - **검토한 다른 순서**  DB를 먼저 도입하면 위키 모델의 의미를 정하기 전에 포인터·삭제·underlay 동작을 DB 스키마에 고정하게 된다. 전체 렌더러부터 옮기면 `Include`와 플러그인의 권한·파일 의존성을 원문 읽기와 동시에 해결해야 한다. 읽기와 쓰기를 한 변경으로 묶으면 실패 시 조회 정책과 잠금 동작 중 원인을 좁히기 어렵다. 각 대안보다 기존의 사용 가능한 상태를 더 자주 확인할 수 있는 순서를 선택했다.
 - **검증과 속도**  한 driver에게 독립 검증 가능한 변경 하나를 맡기고 navigator가 실제 diff, 테스트와 설치본 사용자 흐름을 확인한다. 실행 단계에서는 구현·검증·리뷰가 15–20분에 들어갈 크기를 지향하며, 의미 있는 검증 완료 증분을 약 30분마다 전달하는 것이 목표다. 지연이 생기면 검증을 줄이는 대신 의존성을 재검토하고 범위나 ETA를 조정한다. 다음 driver는 앞 단계의 관찰 결과, 남은 예외, 실제 리비전과 실행 명령을 받는다.
 
-**바로 실행할 일**  `3e8e65f2`에서 A0의 인수 조건과 기대 결과를 테스트에 적는다. 깨끗한 Python 3.15 설치본과 원본 런타임의 합성 위키에서 새 기준선을 실행하고 결과를 남긴다. A1을 시작할 때는 그 기준선과 별도로 실제 wheel의 headless 사용자 시나리오를 먼저 실패시킨다. [HTTP 비교 실행 방법](python315-http-acceptance.md#reproduce)
+**최초 실행 기준**  `3e8e65f2`에서 A0의 인수 조건과 기대 결과를 테스트에 적고, 깨끗한 Python 3.15 설치본과 원본 런타임의 합성 위키에서 실행한다. A1을 시작할 때는 그 기준선과 별도로 실제 wheel의 headless 사용자 시나리오를 먼저 실패시킨다. [HTTP 비교 실행 방법](python315-http-acceptance.md#reproduce)
 
 Michael Feathers의 변경 지점·테스트 지점·의존성 분리 절차와 seam, Fowler의 단계적 인터페이스 전환을 이 계획에 적용했다. [Feathers의 seam 설명](https://www.informit.com/articles/article.aspx?p=359417&seqNum=2) · [Legacy Code Change Algorithm](https://github.com/ThoughtWorksInc/WorkingEffectivelyWithLegacyCode) · [Parallel Change](https://martinfowler.com/bliki/ParallelChange.html)
 
@@ -72,3 +72,4 @@ Michael Feathers의 변경 지점·테스트 지점·의존성 분리 절차와 
 - **A0 완료.** Python 2.7 원본과 깨끗한 Python 3.15 wheel에서 원문 특성화 26건과 기존 HTTP 113건, Python 2.7 재열기 7건이 모두 통과했다. 로컬 현재 리비전이 존재하면 과거 리비전도 로컬 레이어에서 찾는다. 로컬 현재 리비전이 삭제된 경우 존재하는 underlay로 대체한다. 과거에 공개된 본문도 현재 ACL이 거부하면 읽을 수 없다. 두 런타임 모두 `raw`의 HTTP 응답에 `Last-Modified`가 없었다. 새 기대 결과를 관찰값에 맞췄으며 HTTP 동작은 그대로다. [테스트 실행 방법](python315-http-acceptance.md#reproduce)
 - **A1 완료.** 설치한 wheel에서 Python 2.7이 만든 위키를 읽었다. 현재·과거 한글 원문, 기본 페이지 그룹, 읽기 권한 변경, 로컬·underlay 및 삭제 리비전을 검증했다. 새 API는 추가 전 설치본에서 import에 실패했고, 추가 후 WSGI 모듈 없이 통과했다. 영속 파일이 유지됐고 HTTP 비교 139건과 레거시 재열기 7건도 통과했다. HTTP 요청 필드에 의존하는 사용자 정책과 플러그인은 headless 지원 범위가 확인되지 않았다. [Python 사용 예](python315-http-acceptance.md#direct-python-revision-reads)
 - **A2 완료.** XML-RPC에 먼저 연결한 wheel과 웹 `raw`도 연결한 wheel을 각각 설치해 검증했다. 요청 전용 커스텀 정책과 기존 리비전 선택 방식에 대한 특성화 8건을 먼저 실행했다. 최종 HTTP 비교 147건, headless 읽기와 레거시 재열기 7건이 통과했다. 웹은 기존의 권한 거부 화면과 CRLF를 유지했고 RPC는 기존 fault와 v1 바이너리 반환을 유지했다.
+- **A3 완료.** 설치한 wheel의 Python 편집으로 기존 페이지 리비전을 갱신했다. 같은 기준 리비전에서 시작한 두 프로세스 중 하나만 저장했으며, 사이에 기존 XML-RPC가 저장한 경우도 거부했다. 권한·저장 전 플러그인 거부 및 본문 부분 쓰기 실패 뒤 영속 데이터와 변경 알림을 확인했다. 저장 후 알림이 실패해도 이미 저장된 리비전을 돌려준다. 브라우저와 XML-RPC에서 새 본문과 과거 원문을 읽어 Python 2.7에서도 같은 응답을 확인했다. HTTP 비교 150건과 기존 레거시 재열기 7건이 통과했다. 여러 파일의 로그를 한 번에 복구하는 장애 보장은 이 검사 범위 밖이다.

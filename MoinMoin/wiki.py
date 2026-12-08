@@ -1,4 +1,4 @@
-"""Read wiki revisions without an HTTP request or presentation layer."""
+"""Read and edit wiki revisions without an HTTP request or presentation layer."""
 
 from dataclasses import dataclass
 
@@ -9,6 +9,27 @@ class ReadDenied(PermissionError):
 
 class RevisionNotFound(LookupError):
     """The requested page revision is absent from the selected layer."""
+
+
+class WriteDenied(PermissionError):
+    """The actor may not make the proposed edit."""
+
+
+class RevisionConflict(Exception):
+    """The current revision no longer matches the expected revision."""
+
+    def __init__(self, expected_revision, actual_revision):
+        self.expected_revision = expected_revision
+        self.actual_revision = actual_revision
+        super().__init__(f"expected revision {expected_revision}, found {actual_revision}")
+
+
+class SaveRejected(ValueError):
+    """The edit was vetoed or falls outside ordinary revision updates."""
+
+
+class WriteFailed(OSError):
+    """The store reported an operational failure while saving."""
 
 
 @dataclass(frozen=True)
@@ -40,9 +61,10 @@ class Wiki:
     page, including requests for explicitly numbered historical revisions.
     """
 
-    def __init__(self, store, *, may_read):
+    def __init__(self, store, *, may_read, update=None):
         self._store = store
         self._may_read = may_read
+        self._update = update
 
     @classmethod
     def from_filesystem(cls, cfg):
@@ -50,7 +72,7 @@ class Wiki:
         from MoinMoin.wiki_filesystem import FilesystemStore
 
         store = FilesystemStore(cfg)
-        return cls(store, may_read=store.may_read)
+        return cls(store, may_read=store.may_read, update=store.update_revision)
 
     def read_revision(self, page_name, number=None, *, actor):
         """Return a permitted revision, with None selecting the current one."""
@@ -67,3 +89,19 @@ class Wiki:
         if revision is None:
             raise RevisionNotFound(page_name, number)
         return revision
+
+    def update_revision(self, page_name, text, *, expected_revision, actor, comment=''):
+        """Replace an existing revision and return the newly stored revision.
+
+        The configured updater authorizes the edit and checks expected_revision
+        in the same operation that commits the new revision.
+        """
+        if not isinstance(page_name, str) or not page_name:
+            raise ValueError("expected a nonempty wiki page name")
+        if type(expected_revision) is not int or expected_revision < 1:
+            raise ValueError("expected a positive base revision number")
+        if not isinstance(text, str) or not isinstance(comment, str):
+            raise TypeError("expected Unicode text and comment")
+        if self._update is None:
+            raise WriteDenied("this wiki has no configured updater")
+        return self._update(page_name, text, expected_revision, actor=actor, comment=comment)

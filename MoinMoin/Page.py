@@ -307,6 +307,9 @@ class Page(object):
             @param pagedir: the pagedir with the 'current' file to read
             @return: int currentrev
         """
+        locked_current = getattr(self.request, '_locked_current', None)
+        if locked_current is not None and locked_current[0] == pagedir:
+            return locked_current[1]
         revfilename = os.path.join(pagedir, 'current')
         try:
             revfile = open(revfilename, encoding="ascii")
@@ -392,7 +395,10 @@ class Page(object):
         request = self.request
         cache_name = self.page_name
         cache_key = layername(use_underlay)
-        if self._text_filename_force is None:
+        locked_current = getattr(request, '_locked_current', None)
+        use_cache = self._text_filename_force is None and not (
+            locked_current is not None and locked_current[0] == self._pagepath[0])
+        if use_cache:
             cache_data = request.cfg.cache.meta.getItem(request, cache_name, cache_key)
             if cache_data and (rev == 0 or rev == cache_data[1]):
                 # we got the correct rev data from the cache
@@ -412,7 +418,7 @@ class Page(object):
             realrev = rev
 
         data = self.get_rev_dir(pagedir, realrev)
-        if rev == 0 and self._text_filename_force is None:
+        if rev == 0 and use_cache:
             # we only save the current rev to the cache
             request.cfg.cache.meta.putItem(request, cache_name, cache_key, data)
 

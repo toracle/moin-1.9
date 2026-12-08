@@ -35,6 +35,18 @@ A `Revision` carries `number` and `text`. The API raises `ReadDenied` when the a
 
 Browser `raw` and XML-RPC `getPage` and `getPageVersion` use the same read operation with the original request's permission policy. The HTTP fixture checks request-dependent custom policy, underlay selection, numeric legacy revision selectors, browser CRLF and MIME, and RPC faults and binary payloads.
 
+## Conditional Python edits
+
+```python
+saved = wiki.update_revision("한글문서", current.text + "An edit from Python.\n",
+                             expected_revision=current.number, actor=actor,
+                             comment="Update the wiki page")
+```
+
+The file adapter supports updates to existing, ordinary local revisions. It uses Moin's content-aware save policy and existing pre-save and post-save events. It checks the base revision under the same filesystem lock used by the browser and XML-RPC writers. `WriteDenied` reports policy denial, `RevisionConflict` provides expected and actual revision numbers, `SaveRejected` reports validation or pre-save veto, and `WriteFailed` reports a storage failure. Post-commit notification failures are logged and the committed revision is returned.
+
+The acceptance run checks a real two-process race, a write through existing XML-RPC followed by a stale Python edit, and rejection before publication after an injected partial body write. Python 3.15 and the original Python 2.7 engine both view the resulting content through the browser and XML-RPC. Filesystem pointers, revision bodies, and edit logs retain their layout. A system crash or a partially failed append across the two independent legacy edit logs is outside the verified rollback behavior.
+
 ## Routes and discovery
 
 | Route or dispatch path | Evidence |

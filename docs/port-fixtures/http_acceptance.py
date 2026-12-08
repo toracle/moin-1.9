@@ -92,6 +92,8 @@ def application(directory, deployment, profile):
         # Derived request caches have their own compatibility boundary.
         # Reopen the wiki's persisted pages, attachments, users and sync tags.
         Config.cache_dir = os.path.join(directory, "cache", "legacy-reopen")
+    elif profile == "headless-edit-reopen":
+        Config.cache_dir = os.path.join(directory, "cache", deployment + "-headless-reopen")
     elif profile == "local-mail":
         Config.sitename = u"Synthetic 위키"
         Config.mail_from = u"fixture-wiki@example.invalid"
@@ -228,6 +230,20 @@ def scenarios(wiki, directory, profile):
 
     if profile == "raw-revisions":
         revision_scenarios(wiki, directory, case)
+        return cases
+
+    if profile in ("headless-edit-intervene", "headless-edit-reopen"):
+        wiki.editor = wiki.wire("getAuthToken", EDITOR, PASSWORD)
+        assert wiki.editor and not isinstance(wiki.editor, dict), wiki.editor
+        acl = u"#acl FixtureGroup:read,write All:\n"
+        if profile == "headless-edit-intervene":
+            equal(wiki.as_user("putPage", PAGE, acl + "The existing XML-RPC writer updated this page.\n"), True)
+        else:
+            marker = "Headless edit from the installed Python library."
+            page("headless.edit.browser", "/" + quote(PAGE.encode("utf-8")),
+                 cookie=wiki.editor, markers=(marker,))
+            case("headless.edit.rpc.current", lambda: equal(wiki.as_user("getPage", PAGE), acl + marker + "\n"))
+            case("headless.edit.rpc.previous", lambda: equal(wiki.as_user("getPageVersion", PAGE, 2), SECOND))
         return cases
 
     if profile == "reopen":
@@ -844,7 +860,8 @@ def inventory(cfg):
 
 def main(deployment, directory, profile):
     assert deployment in ("legacy", "installed") and profile in (
-        "normal", "raw-revisions", "disabled-rpc", "local-mail", "seed-sync", "reopen")
+        "normal", "raw-revisions", "disabled-rpc", "local-mail", "seed-sync", "reopen",
+        "headless-edit-intervene", "headless-edit-reopen")
     assert profile not in ("seed-sync", "reopen") or deployment == "legacy"
     app = application(directory, deployment, profile)
     if profile == "raw-revisions":

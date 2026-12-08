@@ -19,7 +19,7 @@
 import os, time, codecs, errno
 
 
-from MoinMoin import caching, config, wikiutil, error
+from MoinMoin import caching, config, wikiutil, error, log
 from MoinMoin.Page import Page
 from MoinMoin.widget import html
 from MoinMoin.widget.dialog import Status
@@ -30,6 +30,8 @@ from MoinMoin.util.abuse import log_attempt
 from MoinMoin.events import PageDeletedEvent, PageRenamedEvent, PageCopiedEvent, PageRevertedEvent
 from MoinMoin.events import PagePreSaveEvent, Abort, send_event
 import MoinMoin.events.notification as notification
+
+logging = log.getLogger(__name__)
 
 # used for merging
 conflict_markers = ("\n---- /!\\ '''Edit conflict - other version:''' ----\n",
@@ -78,6 +80,8 @@ class PageEditor(Page):
     class EditConflict(SaveError):
         pass
     class CouldNotLock(SaveError):
+        pass
+    class SaveVeto(SaveError):
         pass
 
     def __init__(self, request, page_name, **keywords):
@@ -909,7 +913,7 @@ Try a different name.""", wiki=True) % (wikiutil.escape(newpagename), )
                 filesys.copytree(src, dst)
                 self.reset() # reinit stuff
 
-    def _write_file(self, text, action='SAVE', comment='', extra='', deleted=False):
+    def _write_file(self, text, action='SAVE', comment='', extra='', deleted=False, *, prepare=None):
         """ Write the text to the page file (and make a backup of old page).
 
         @param text: text to save for this page
@@ -919,17 +923,17 @@ Try a different name.""", wiki=True) % (wikiutil.escape(newpagename), )
         """
         request = self.request
         _ = self._
-        was_deprecated = self.pi.get('deprecated', False)
+        was_deprecated = False
 
         if self.mtime is None:
             mtime_usecs = None
         else:
             mtime_usecs = wikiutil.timestamp2version(self.mtime)
 
-        self.copy_underlay_page()
-
-        # remember conflict state
-        self.setConflict(wikiutil.containsConflictMarker(text))
+        if prepare is None:
+            was_deprecated = self.pi.get('deprecated', False)
+            self.copy_underlay_page()
+            self.setConflict(wikiutil.containsConflictMarker(text))
 
         # Write always on the standard directory, never change the
         # underlay directory copy!
@@ -939,6 +943,9 @@ Try a different name.""", wiki=True) % (wikiutil.escape(newpagename), )
         cfn = os.path.join(pagedir, 'current')
         clfn = os.path.join(pagedir, 'current-locked')
         cltfn = os.path.join(pagedir, 'current-locked.tmp')
+
+        if prepare is not None and not os.path.isdir(revdir):
+            raise self.SaveError(_("Expected an existing local page."))
 
         # !!! these log objects MUST be created outside the locked area !!!
 
@@ -950,9 +957,9 @@ Try a different name.""", wiki=True) % (wikiutil.escape(newpagename), )
         # Open the global log
         glog = editlog.EditLog(request, uid_override=self.uid_override)
 
-        if not os.path.exists(pagedir): # new page, create and init pagedir
+        if prepare is None and not os.path.exists(pagedir): # new page, create and init pagedir
             os.mkdir(pagedir)
-        if not os.path.exists(revdir):
+        if prepare is None and not os.path.exists(revdir):
             os.mkdir(revdir)
             f = open(cfn, 'w')
             f.write('%08d\n' % 0)
@@ -960,6 +967,8 @@ Try a different name.""", wiki=True) % (wikiutil.escape(newpagename), )
 
         got_lock = False
         retry = 0
+        staged_page = None
+        staged_pointer = False
 
         try:
             while not got_lock and retry < 100:
@@ -986,16 +995,27 @@ Try a different name.""", wiki=True) % (wikiutil.escape(newpagename), )
             except ValueError as err:
                 raise self.SaveError(_("Unable to determine current page revision from the 'current' file. The page %s is damaged and cannot be edited right now.") % self.page_name)
 
+            if prepare is not None:
+                # While we own the renamed pointer, ACLs and hooks on this
+                # context must see the same current revision as the writer.
+                request._locked_current = (pagedir, rev)
+                try:
+                    text = prepare(text, rev)
+                finally:
+                    del request._locked_current
+
             if not was_deprecated:
                 if self.do_revision_backup or rev == 0:
                     rev += 1
             revstr = '%08d' % rev
             # write the current page rev to a temporary file
             try:
-                f = open(cltfn, 'w')
-                f.write(revstr+'\n')
-                f.close()
+                with open(cltfn, 'w') as f:
+                    staged_pointer = prepare is not None
+                    f.write(revstr+'\n')
             except IOError as err:
+                if prepare is not None:
+                    raise
                 try:
                     os.remove(cltfn)
                 except:
@@ -1007,17 +1027,26 @@ Try a different name.""", wiki=True) % (wikiutil.escape(newpagename), )
                     raise self.SaveError(_("An I/O error occurred while saving page %s (errno=%d)") % (self.page_name, err.errno))
             # atomically put it in place (except on windows)
             else:
-                filesys.rename(cltfn, clfn)
+                if prepare is None:
+                    filesys.rename(cltfn, clfn)
 
             if not deleted:
                 # save to page file
                 pagefile = os.path.join(revdir, revstr)
-                f = codecs.open(pagefile, 'wb', config.charset)
-                # Write the file using text/* mime type
-                f.write(self.encodeTextMimeType(text))
-                f.close()
+                output = pagefile
+                mode = 'wb'
+                if prepare is not None:
+                    if os.path.lexists(pagefile):
+                        raise FileExistsError(pagefile)
+                    output = os.path.join(revdir, '.%s.tmp' % revstr)
+                    mode = 'xb'
+                with codecs.open(output, mode, config.charset) as f:
+                    if prepare is not None:
+                        staged_page = output
+                    # Write the file using text/* mime type.
+                    f.write(self.encodeTextMimeType(text))
                 if mtime_usecs is None:
-                    mtime_usecs = wikiutil.timestamp2version(os.path.getmtime(pagefile))
+                    mtime_usecs = wikiutil.timestamp2version(os.path.getmtime(output))
                 # set in-memory content
                 self.set_raw_body(text)
             else:
@@ -1038,15 +1067,94 @@ Try a different name.""", wiki=True) % (wikiutil.escape(newpagename), )
             if not was_deprecated and self.do_revision_backup:
                 # if we did not create a new revision number, do not locally log it
                 llog.add(request, mtime_usecs, rev, action, self.page_name, None, extra, comment)
+
+            if prepare is not None:
+                filesys.rename(staged_page, pagefile)
+                staged_page = pagefile
+                filesys.rename(cltfn, clfn)
+                staged_pointer = False
+                staged_page = None
+                request._locked_current = (pagedir, rev)
+                try:
+                    self.setConflict(wikiutil.containsConflictMarker(text))
+                except (OSError, caching.CacheError):
+                    logging.exception("Could not update edit-conflict cache for %s", self.page_name)
+                finally:
+                    del request._locked_current
         finally:
             if got_lock:
-                filesys.rename(clfn, cfn)
+                try:
+                    if staged_pointer and os.path.exists(cltfn):
+                        os.remove(cltfn)
+                    if staged_page is not None:
+                        os.remove(staged_page)
+                finally:
+                    filesys.rename(clfn, cfn)
 
         # add event log entry
-        elog = eventlog.EventLog(request)
-        elog.add(request, 'SAVEPAGE', {'pagename': self.page_name}, 1, mtime_usecs)
+        try:
+            elog = eventlog.EventLog(request)
+            elog.add(request, 'SAVEPAGE', {'pagename': self.page_name}, 1, mtime_usecs)
+        except OSError:
+            if prepare is None:
+                raise
+            logging.exception("Could not update event log for %s", self.page_name)
 
         return mtime_usecs, rev
+
+    def _expand_and_authorize_save(self, newtext, rev, options):
+        request = self.request
+        if not wikiutil.isTemplatePage(request, self.page_name):
+            newtext = self._expand_variables(newtext)
+        if not request.user.may.save(self, newtext, rev, **options):
+            log_attempt('save/no permissions', False, request, pagename=self.page_name)
+            raise self.AccessDenied(self._('You are not allowed to edit this page!'))
+        if not self.isWritable():
+            log_attempt('save/immutable', False, request, pagename=self.page_name)
+            raise self.Immutable(self._('Page is immutable!'))
+        if not newtext:
+            raise self.EmptyPage(self._('You cannot save empty pages.'))
+        return newtext
+
+    def _check_acl_change(self, newtext, action):
+        from MoinMoin.security import parseACL
+
+        request = self.request
+        acl = self.getACL(request)
+        if (not request.user.may.admin(self.page_name) and
+            parseACL(request, newtext).acl != acl.acl and action != 'SAVE/REVERT'):
+            log_attempt('acl change/no permissions', False, request, pagename=self.page_name)
+            raise self.NoAdmin(self._("You can't change ACLs on this page since you have no admin rights on it!"))
+
+    def _save_vetoes(self, newtext):
+        event = PagePreSaveEvent(self.request, self, newtext)
+        return [result.reason for result in send_event(event) if isinstance(result, Abort)]
+
+    def saveRevision(self, newtext, expected_revision, *, comment=''):
+        """Update an existing ordinary revision using the legacy writer lock."""
+        def prepare(text, actual_revision):
+            text = self._expand_and_authorize_save(text, expected_revision, {'comment': comment})
+            if actual_revision != expected_revision:
+                raise self.EditConflict((expected_revision, actual_revision))
+            if not self.isStandardPage(includeDeleted=False) or self.pi.get('deprecated', False):
+                raise self.SaveError(self._("Expected an existing ordinary local page."))
+            if text == self.get_raw_body():
+                raise self.Unchanged(self._('You did not change the page content, not saved!'))
+            self._check_acl_change(text, 'SAVE')
+            vetoes = self._save_vetoes(text)
+            if vetoes:
+                raise self.SaveVeto(''.join(vetoes))
+            return text
+
+        _, revision = self._write_file(newtext, comment=comment, prepare=prepare)
+        saved_text = self.decodeTextMimeType(self.encodeTextMimeType(self.get_raw_body()))
+        try:
+            from MoinMoin.events import PageChangedEvent
+
+            send_event(PageChangedEvent(self.request, self, comment))
+        except Exception:
+            logging.exception("Page change notification failed after updating %s", self.page_name)
+        return revision, saved_text
 
     def saveText(self, newtext, rev, **kw):
         """ Save new text for a page.
@@ -1073,23 +1181,9 @@ Try a different name.""", wiki=True) % (wikiutil.escape(newpagename), )
         #!!! need to check if we still retain the lock here
         #!!! rev check is not enough since internal operations use "0"
 
-        # expand variables, unless it's a template or form page
-        if not wikiutil.isTemplatePage(request, self.page_name):
-            newtext = self._expand_variables(newtext)
-
+        newtext = self._expand_and_authorize_save(newtext, rev, kw)
         msg = ""
-        if not request.user.may.save(self, newtext, rev, **kw):
-            log_attempt('save/no permissions', False, request, pagename=self.page_name)
-            msg = _('You are not allowed to edit this page!')
-            raise self.AccessDenied(msg)
-        elif not self.isWritable():
-            log_attempt('save/immutable', False, request, pagename=self.page_name)
-            msg = _('Page is immutable!')
-            raise self.Immutable(msg)
-        elif not newtext:
-            msg = _('You cannot save empty pages.')
-            raise self.EmptyPage(msg)
-        elif rev != 0 and rev != self.current_rev():
+        if rev != 0 and rev != self.current_rev():
             # check if we already saved that page
             other = False
             pagelog = self.getPagePath('edit-log', use_underlay=0, isfile=1)
@@ -1117,28 +1211,8 @@ Please review the page and save then. Do not save this page as it is!""")
             msg = _('You did not change the page content, not saved!')
             self.lock.release()
             raise self.Unchanged(msg)
-        else:
-            from MoinMoin.security import parseACL
-            # Get current ACL and compare to new ACL from newtext. If
-            # they are not the sames, the user must have admin
-            # rights. This is a good place to update acl cache - instead
-            # of wating for next request.
-            acl = self.getACL(request)
-            if (not request.user.may.admin(self.page_name) and
-                parseACL(request, newtext).acl != acl.acl and
-                action != "SAVE/REVERT"):
-                log_attempt('acl change/no permissions', False, request, pagename=self.page_name)
-                msg = _("You can't change ACLs on this page since you have no admin rights on it!")
-                raise self.NoAdmin(msg)
-
-        presave = PagePreSaveEvent(request, self, newtext)
-        results = send_event(presave)
-
-        for result in results:
-            if isinstance(result, Abort):
-                # XXX: this should return a list of messages to the sorrounding context
-                # XXX: rather than dumbly concatenate them. Fix in the future.
-                msg = msg + result.reason
+        self._check_acl_change(newtext, action)
+        msg = ''.join(self._save_vetoes(newtext))
 
         # save only if no error occurred (msg is empty) and no abort has been requested
         if not msg:

@@ -27,6 +27,20 @@ mkdir "$scratch/headless"
 tar -xf "$scratch/seed.tar" -C "$scratch/headless"
 "$venv_python" -I -B "$root/docs/port-fixtures/headless_read.py" "$scratch/headless/seed" \
     > "$results/installed-headless-read.txt"
+mkdir "$scratch/headless-edit" "$scratch/intervening"
+tar -xf "$scratch/seed.tar" -C "$scratch/headless-edit"
+tar -xf "$scratch/seed.tar" -C "$scratch/intervening"
+"$venv_python" -I -B "$root/docs/port-fixtures/headless_edit.py" "$scratch/headless-edit/seed" \
+    > "$results/installed-headless-edit.txt"
+"$venv_python" -I -B "$root/docs/port-fixtures/http_acceptance.py" installed "$scratch/intervening/seed" \
+    headless-edit-intervene > "$results/installed-headless-edit-intervene.json"
+"$venv_python" -I -B "$root/docs/port-fixtures/headless_edit.py" "$scratch/intervening/seed" intervened \
+    >> "$results/installed-headless-edit.txt"
+tar -C "$scratch/headless-edit" -cf - seed | \
+    legacy 'tar -xf - -C /tmp; python -B /test/http_acceptance.py legacy /tmp/seed headless-edit-reopen' \
+    > "$results/legacy-headless-edit-reopen.json"
+"$venv_python" -I -B "$root/docs/port-fixtures/http_acceptance.py" installed "$scratch/headless-edit/seed" \
+    headless-edit-reopen > "$results/installed-headless-edit-reopen.json"
 for profile in normal raw-revisions disabled-rpc local-mail; do
     legacy "tar -xf - -C /tmp; python -B /test/http_acceptance.py legacy /tmp/seed $profile" \
         < "$scratch/seed.tar" > "$results/legacy-$profile.json"
