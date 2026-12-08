@@ -111,10 +111,12 @@ The acceptance suite checks the same reads, authorization outcomes, edits, and s
 | `/moin_static1911/*`, `/favicon.ico`, `/robots.txt` | HTTP assets with representative PNG, icon and robots response. Other assets and custom static mappings are untested |
 | `/?action=xmlrpc2` and `/?action=xmlrpc` | XML-RPC2 API cases below, XML-RPC1 version and binary revision probes, and disablement of both routes |
 | Dynamic wiki and shared action/XML-RPC plugins | One synthetic wiki-local plugin of each kind is discovered and invoked. Shared plugin directories, third-party plugins and name collisions are untested |
-| Configuration and middleware | Single-wiki synthetic config, bundled static middleware, and default auth. Farm selection, proxy rewriting, non-root WSGI mounts, host/crawler policies and surge controls remain untested |
+| Configuration and middleware | Single-wiki synthetic config, bundled static middleware, and default auth. A separate installed fixture verifies two farm hosts resolve distinct page services. Proxy rewriting, non-root WSGI mounts, host/crawler policies and surge controls remain untested |
 | Alternate launchers | CGI, FastCGI, SCGI, AJP, and production mod_wsgi hosting remain untested. Coverage uses the shipped WSGI script with a loopback WSGI server |
 
 The source inventory follows `wsgiapp.run` and `handle_action`, `action.names` plus the built-in action package, `wikiutil.getPlugins`, `XmlRpcBase.dispatch`, and `XmlRpc2`. Runtime captures confirm both engines discover the same names. The upstream source provides eight core action names and 51 action modules, with `refresh` in both lists. The enabled test configuration registers 57 action names including one fixture action, with `CopyPage` and `MyPages` still excluded. The XML-RPC surface has 34 methods and six shipped plugin names. The fixture adds one RPC plugin. `system_multicall` is exposed on the wire as `system.multicall`; the dispatcher normalizes dots to underscores.
+
+WSGI applications share one filesystem page service per resolved wiki configuration for HTTP `raw` and XML-RPC source reads. Each read passes the current request and uses its ACL policy and existing legacy selector. `Application(page_service_factory=...)` can supply the factory for a file-compatible service. The installed acceptance run records farm isolation, separate application instances, and anonymous and authenticated reads in `installed-web-storage.txt`.
 
 ## Action coverage
 

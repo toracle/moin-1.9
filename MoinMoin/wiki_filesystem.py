@@ -1,6 +1,6 @@
 """Filesystem adapter for Moin 1.9 page revisions and their ACLs."""
 
-from functools import cached_property
+from functools import cached_property, partial
 from io import StringIO
 import re
 
@@ -21,8 +21,9 @@ class FilesystemStore:
     def may_read(self, actor, page_name):
         return _FilesystemContext(self.cfg, actor).user.may.read(page_name)
 
-    def read_revision(self, page_name, number):
-        context = self._context if self._context is not None else _FilesystemContext(self.cfg)
+    def read_revision(self, page_name, number, *, context=None):
+        if context is None:
+            context = self._context if self._context is not None else _FilesystemContext(self.cfg)
         page = Page(context, page_name)
         _, number, exists = page.get_rev(rev=number or 0)
         if not exists:
@@ -54,11 +55,30 @@ class FilesystemStore:
     update_revision = commit_revision
 
 
+class FilesystemPageService:
+    """Read file-backed pages in a caller's request without retaining it."""
+
+    def __init__(self, cfg):
+        self._store = FilesystemStore(cfg)
+        self._wiki = Wiki(self._store, may_read=lambda actor, name: actor.may.read(name))
+
+    def read_revision(self, request, page_name, number):
+        # Keep legacy selectors and the metadata context used by Page.get_rev.
+        reader = partial(self._store.read_revision, context=request)
+        return self._wiki._read_revision(page_name, number, actor=request.user, reader=reader)
+
+
+def request_page_service(request):
+    """Find the injected page service, including for direct action invocations."""
+    service = getattr(request, 'page_service', None)
+    if service is None:
+        service = FilesystemPageService(request.cfg)
+    return service
+
+
 def read_request_revision(request, page_name, number):
     """Use an existing request's policy and legacy revision selector."""
-    store = FilesystemStore(request.cfg, context=request)
-    wiki = Wiki(store, may_read=lambda actor, name: actor.may.read(name))
-    return wiki._read_revision(page_name, number, actor=request.user)
+    return request_page_service(request).read_revision(request, page_name, number)
 
 
 class _FilesystemContext:

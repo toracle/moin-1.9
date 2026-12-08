@@ -7,6 +7,7 @@
     @license: GNU GPL, see COPYING for details.
 """
 import os
+from threading import Lock
 
 from MoinMoin import log
 logging = log.getLogger(__name__)
@@ -20,6 +21,7 @@ from MoinMoin.Page import Page
 from MoinMoin import auth, config, i18n, user, wikiutil, xmlrpc, error
 from MoinMoin.action import get_names, get_available_actions
 from MoinMoin.util.abuse import log_attempt
+from MoinMoin.wiki_filesystem import FilesystemPageService
 
 
 def set_umask(new_mask=0o777^config.umask):
@@ -248,17 +250,30 @@ def setup_i18n_postauth(context):
     return lang
 
 class Application(object):
-    def __init__(self, app_config=None):
+    def __init__(self, app_config=None, *, page_service_factory=FilesystemPageService):
 
         class AppRequest(Request):
             given_config = app_config
 
         self.Request = AppRequest
+        self._page_service_factory = page_service_factory
+        self._page_services = {}
+        self._page_service_lock = Lock()
+
+    def _page_service_for(self, cfg):
+        with self._page_service_lock:
+            entry = self._page_services.get(cfg.siteid)
+            # A replacement config for this site must get its own service.
+            if entry is None or entry[0] is not cfg:
+                entry = (cfg, self._page_service_factory(cfg))
+                self._page_services[cfg.siteid] = entry
+            return entry[1]
 
     def __call__(self, environ, start_response):
         try:
             request = None
             request = self.Request(environ)
+            request.page_service_for = self._page_service_for
             context = init(request)
             try:
                 response = run(context)

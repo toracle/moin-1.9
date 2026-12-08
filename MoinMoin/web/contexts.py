@@ -135,6 +135,14 @@ class BaseContext(Context):
             raise NotFound('<p>No wiki configuration matching the URL found!</p>')
     cfg = EnvironProxy(cfg)
 
+    def page_service(self):
+        resolve = getattr(self.request, 'page_service_for', None)
+        if resolve is not None:
+            return resolve(self.cfg)
+        from MoinMoin.wiki_filesystem import FilesystemPageService
+        return FilesystemPageService(self.cfg)
+    page_service = EnvironProxy(page_service)
+
     def getText(self):
         lang = self.lang
         def _(text, i18n=i18n, request=self, lang=lang, **kw):

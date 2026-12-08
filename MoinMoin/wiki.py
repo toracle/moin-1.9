@@ -111,10 +111,12 @@ class Wiki:
             raise ValueError("expected a positive revision number or None")
         return self._read_revision(page_name, number, actor=actor)
 
-    def _read_revision(self, page_name, number, *, actor):
+    def _read_revision(self, page_name, number, *, actor, reader=None):
         if not self._may_read(actor, page_name):
             raise ReadDenied(page_name)
-        revision = self._store.read_revision(page_name, number)
+        if reader is None:
+            reader = self._store.read_revision
+        revision = reader(page_name, number)
         if revision is None:
             raise RevisionNotFound(page_name, number)
         return revision

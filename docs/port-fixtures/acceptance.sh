@@ -25,6 +25,8 @@ legacy '
 ' > "$scratch/seed.tar"
 mkdir "$scratch/headless"
 tar -xf "$scratch/seed.tar" -C "$scratch/headless"
+"$venv_python" -I -B "$root/docs/port-fixtures/web_storage.py" "$scratch/headless/seed" \
+    > "$results/installed-web-storage.txt"
 "$venv_python" -I -B "$root/docs/port-fixtures/headless_read.py" "$scratch/headless/seed" \
     > "$results/installed-headless-read.txt"
 "$venv_python" -I -B "$root/docs/port-fixtures/headless_render.py" "$scratch/headless/seed" \
