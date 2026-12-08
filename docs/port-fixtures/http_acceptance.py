@@ -33,6 +33,7 @@ except ImportError:
 
 from MoinMoin import action, config, wsgiapp, wikiutil, xmlrpc
 from MoinMoin.config.multiconfig import DefaultConfig, getConfig
+from MoinMoin.security import Permissions
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from xmlrpc_roundtrip import BLOB, EDITOR, FIRST, GROUP, PAGE, PASSWORD, SECOND
@@ -48,6 +49,14 @@ REVISION_CURRENT = u"#acl FixtureEditor:read,write All:\n현재 제한된 두 �
 UNDERLAY_TEXT = u"기본 레이어 본문\n"
 SHADOW_TEXT = u"로컬 레이어 본문\n"
 DELETED_TEXT = u"삭제 전 원문\n"
+POLICY_TEXT = u"Request policy test source\n"
+
+
+class RequestPolicy(Permissions):
+    def read(self, pagename):
+        if pagename == "FixturePolicyControlled" and self.request.environ.get("REQUEST_METHOD"):
+            return False
+        return self.__getattr__("read")(pagename)
 
 
 def application(directory, deployment, profile):
@@ -78,6 +87,7 @@ def application(directory, deployment, profile):
         Config.actions_excluded = DefaultConfig.actions_excluded
     elif profile == "raw-revisions":
         Config.data_underlay_dir = os.path.join(directory, "underlay")
+        Config.SecurityPolicy = RequestPolicy
     elif profile == "reopen":
         # Derived request caches have their own compatibility boundary.
         # Reopen the wiki's persisted pages, attachments, users and sync tags.
@@ -421,6 +431,7 @@ def write_revision_fixture(directory):
         (underlay, "FixtureShadowed", 1, {1: UNDERLAY_TEXT}),
         (directory, "FixtureShadowed", 2, {2: SHADOW_TEXT}),
         (directory, "FixtureDeletedOnly", 2, {1: DELETED_TEXT}),
+        (directory, "FixturePolicyControlled", 1, {1: POLICY_TEXT}),
         (underlay, "FixtureDeletedShadow", 1, {1: UNDERLAY_TEXT}),
         (directory, "FixtureDeletedShadow", 2, {1: DELETED_TEXT}),
     )
@@ -493,13 +504,26 @@ def revision_scenarios(wiki, directory, case):
     case("raw.unicode_current", raw, REVISION_PAGE, None, REVISION_CURRENT, cookie=wiki.editor)
     case("raw.unicode_history", raw, REVISION_PAGE, 1, REVISION_FIRST, cookie=wiki.editor,
          mimetype="text/x-wiki")
+    case("raw.zero_selects_current", raw, "FixtureShadowed", 0, SHADOW_TEXT)
+    case("raw.negative_revision_missing", raw, "FixtureShadowed", -1,
+         "Page FixtureShadowed not found.", status=404)
+    case("raw.malformed_revision_selects_current", lambda: wiki.page(
+        "/FixtureShadowed?action=raw&rev=not-a-number", content_type="text/plain",
+        body=SHADOW_TEXT.replace("\n", "\r\n").encode("utf-8"))[0])
     case("rpc2.unicode_current", lambda: equal(
         wiki.as_user("getPageVersion", REVISION_PAGE, None), REVISION_CURRENT))
     case("rpc2.unicode_history", lambda: equal(wiki.as_user("getPageVersion", REVISION_PAGE, 1), REVISION_FIRST))
+    case("rpc2.zero_selects_current", rpc, "FixtureShadowed", 0, SHADOW_TEXT)
+    case("rpc2.negative_revision_missing", rpc, "FixtureShadowed", -1, missing)
+    case("rpc2.numeric_revision_uses_integer_filename", rpc, "FixtureUnderlayOnly", 1.5, UNDERLAY_TEXT)
     case("raw.current_acl_applies_to_history", lambda: wiki.page(
         "/" + quote(REVISION_PAGE.encode("utf-8")) + "?action=raw&rev=1", status=403,
         content_type="text/html", absent=(REVISION_FIRST.strip(),))[0])
     case("rpc2.current_acl_applies_to_history", lambda: equal(wiki.wire("getPageVersion", REVISION_PAGE, 1), denied))
+    case("raw.request_policy", lambda: wiki.page(
+        "/FixturePolicyControlled?action=raw", status=403, content_type="text/html",
+        absent=(POLICY_TEXT.strip(),))[0])
+    case("rpc2.request_policy", rpc, "FixturePolicyControlled", 1, denied)
     case("rpc1.binary_revision", legacy_rpc)
     case("storage.raw_reads_preserve_content", lambda: equal(
         (page_files(directory), page_files(underlay)), before) == before)

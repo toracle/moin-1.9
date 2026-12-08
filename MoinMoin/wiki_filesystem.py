@@ -7,24 +7,32 @@ import re
 from MoinMoin import i18n, user
 from MoinMoin.Page import Page, RootPage
 from MoinMoin.util.clock import Clock
-from MoinMoin.wiki import AuthenticatedActor, ReadDenied, Revision
+from MoinMoin.wiki import AuthenticatedActor, ReadDenied, Revision, Wiki
 
 
 class FilesystemStore:
-    def __init__(self, cfg):
+    def __init__(self, cfg, *, context=None):
         self.cfg = cfg
+        self._context = context
 
     def may_read(self, actor, page_name):
         return _FilesystemContext(self.cfg, actor).user.may.read(page_name)
 
     def read_revision(self, page_name, number):
-        context = _FilesystemContext(self.cfg)
+        context = self._context if self._context is not None else _FilesystemContext(self.cfg)
         page = Page(context, page_name)
         _, number, exists = page.get_rev(rev=number or 0)
         if not exists:
             return None
         page.rev = number
         return Revision(number, page.get_raw_body())
+
+
+def read_request_revision(request, page_name, number):
+    """Use an existing request's policy and legacy revision selector."""
+    store = FilesystemStore(request.cfg, context=request)
+    wiki = Wiki(store, may_read=lambda actor, name: actor.may.read(name))
+    return wiki._read_revision(page_name, number, actor=request.user)
 
 
 class _FilesystemContext:

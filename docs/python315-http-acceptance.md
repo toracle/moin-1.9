@@ -14,7 +14,7 @@ The runner archives upstream `8c6341e92bce1049214cd3abfdd0f29351480176`. The pin
 
 The runner compares status, redirect location, media headers, selected HTML markers, exact raw and attachment bytes, XML-RPC values and faults, and SHA-256 manifests of current pointers, revision data, and attachments. Normalization removes the ephemeral origin from local redirects and search URLs, compares uncompressed binary differences, and omits timestamps from newly produced recent-change summaries. Dates read from the shared seed are compared exactly. Both engines must meet the assertions. The per-engine JSON inventories and results stay in the output directory.
 
-On Python 3.15.2 and the pinned Python 2.7.18 baseline, 109 normal cases, 26 raw-revision cases, two RPC-disabled cases, and two local-mail cases passed. All seven legacy reopen assertions passed. The runner also verifies a direct Python read from the clean-installed wheel on a separate copy of the legacy seed.
+On Python 3.15.2 and the pinned Python 2.7.18 baseline, 109 normal cases, 34 raw-revision cases, two RPC-disabled cases, and two local-mail cases passed. All seven legacy reopen assertions passed. The runner also verifies a direct Python read from the clean-installed wheel on a separate copy of the legacy seed.
 
 After the installed run, the original WSGI engine reopens the port's browser edit, attachment upload, reverted and deleted pages, merged text, and sync tag, and reads the original Unicode revision. The reopen process uses a fresh derived-cache directory. The separate [migration round trip](port-fixtures/run.sh) also checks both runtime directions, including the legacy engine reopening a newly written XML-RPC2 revision.
 
@@ -32,6 +32,8 @@ first = wiki.read_revision("한글문서", 1, actor=actor)
 ```
 
 A `Revision` carries `number` and `text`. The API raises `ReadDenied` when the applicable policy denies access and `RevisionNotFound` when a permitted lookup finds no revision. The default file adapter reuses Moin's page, account and ACL implementations. Custom policy and group plugins using HTTP-specific context features are outside the verified headless profile. Embedders can supply a store and authorization policy using `Wiki(store, may_read=policy)`.
+
+Browser `raw` and XML-RPC `getPage` and `getPageVersion` use the same read operation with the original request's permission policy. The HTTP fixture checks request-dependent custom policy, underlay selection, numeric legacy revision selectors, browser CRLF and MIME, and RPC faults and binary payloads.
 
 ## Routes and discovery
 

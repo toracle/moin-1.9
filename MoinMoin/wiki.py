@@ -58,6 +58,9 @@ class Wiki:
             raise ValueError("expected a nonempty wiki page name")
         if number is not None and (type(number) is not int or number < 1):
             raise ValueError("expected a positive revision number or None")
+        return self._read_revision(page_name, number, actor=actor)
+
+    def _read_revision(self, page_name, number, *, actor):
         if not self._may_read(actor, page_name):
             raise ReadDenied(page_name)
         revision = self._store.read_revision(page_name, number)

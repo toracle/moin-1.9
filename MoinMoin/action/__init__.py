@@ -31,7 +31,9 @@ import re
 
 from MoinMoin.util import pysupport
 from MoinMoin import config, wikiutil
-from MoinMoin.Page import Page
+from MoinMoin.Page import Page, encode_text_mime_type
+from MoinMoin.wiki import ReadDenied, RevisionNotFound
+from MoinMoin.wiki_filesystem import read_request_revision
 
 # create a list of extension actions from the package directory
 modules = pysupport.getPackageModules(__file__)
@@ -240,14 +242,21 @@ MIMETYPE_CRE = re.compile('[a-zA-Z0-9.+\-]{1,100}/[a-zA-Z0-9.+\-]{1,100}')
 
 def do_raw(pagename, request):
     """ send raw content of a page (e.g. wiki markup) """
-    if not request.user.may.read(pagename):
+    try:
+        revision = read_request_revision(request, pagename, request.rev)
+    except ReadDenied:
         Page(request, pagename).send_page()
+        return
+    except RevisionNotFound:
+        request.status_code = 404
+        text = "Page %s not found." % pagename
     else:
-        rev = request.rev or 0
-        mimetype = request.values.get('mimetype', None)
-        if mimetype and not MIMETYPE_CRE.match(mimetype):
-            mimetype = None
-        Page(request, pagename, rev=rev).send_raw(mimetype=mimetype)
+        request.status_code = 200
+        text = encode_text_mime_type(revision.text)
+
+    mimetype = request.values.get('mimetype')
+    request.mimetype = mimetype if mimetype and MIMETYPE_CRE.match(mimetype) else 'text/plain'
+    request.write(text)
 
 def do_show(pagename, request, content_only=0, count_hit=1, cacheable=1, print_mode=0, mimetype='text/html'):
     """ show a page, either current revision or the revision given by "rev=" value.

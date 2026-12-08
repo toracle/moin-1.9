@@ -38,6 +38,8 @@ from MoinMoin.PageEditor import PageEditor
 from MoinMoin.logfile import editlog
 from MoinMoin.action import AttachFile
 from MoinMoin import caching
+from MoinMoin.wiki import ReadDenied, RevisionNotFound
+from MoinMoin.wiki_filesystem import read_request_revision
 
 
 logging_tearline = '- XMLRPC %s ' + '-' * 40
@@ -496,24 +498,17 @@ class XmlRpcBase:
         """
         pagename = self._instr(pagename)
 
-        # User may read page?
-        if not self.request.user.may.read(pagename):
+        try:
+            revision = read_request_revision(self.request, pagename, rev)
+        except ReadDenied:
             return self.notAllowedFault()
-
-        if rev is not None:
-            page = Page(self.request, pagename, rev=rev)
-        else:
-            page = Page(self.request, pagename)
-
-        # Non existing page?
-        if not page.exists():
+        except RevisionNotFound:
             return self.noSuchPageFault()
 
-        # Return page raw text
         if self.version == 2:
-            return self._outstr(page.get_raw_body())
+            return self._outstr(revision.text)
         elif self.version == 1:
-            return self._outlob(page.get_raw_body())
+            return self._outlob(revision.text)
 
     def xmlrpc_getPageHTML(self, pagename):
         """

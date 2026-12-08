@@ -47,6 +47,16 @@ def is_cache_exception(e):
     return not (len(args) != 1 or args[0] != 'CacheNeedsUpdate')
 
 
+def encode_text_mime_type(text):
+    """Convert wiki text to CRLF while preserving a trailing newline."""
+    if text:
+        lines = text.splitlines()
+        if text.endswith('\n') and lines[-1]:
+            lines.append('')
+        text = '\r\n'.join(lines)
+    return text
+
+
 class ItemCache:
     """ Cache some page item related data, as meta data or pagelist
 
@@ -1751,13 +1761,7 @@ class Page(object):
         @rtype: unicode
         @return: encoded text
         """
-        if text:
-            lines = text.splitlines()
-            # Keep trailing newline
-            if text.endswith('\n') and not lines[-1] == '':
-                lines.append('')
-            text = '\r\n'.join(lines)
-        return text
+        return encode_text_mime_type(text)
 
     def decodeTextMimeType(self, text):
         """ Decode text from text/* mime type to moin internal representation
