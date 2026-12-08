@@ -10,11 +10,11 @@ import sysconfig
 from tempfile import TemporaryDirectory
 from threading import Barrier
 
-from MoinMoin import wiki, wiki_sqlite
+from MoinMoin import wiki, wiki_bootstrap, wiki_sqlite
 
 fixture_directory = str(Path(__file__).resolve().parent)
 sys.path.insert(0, fixture_directory)
-from headless_edit import ACL, PAGE, actor_at, engine_at
+from headless_edit import ACL, PAGE, actor_at, config_at
 from headless_read import raises
 sys.path.remove(fixture_directory)
 
@@ -63,17 +63,20 @@ def sqlite_contract(directory, first, current):
         return actor == "editor" and current_revision is not None
 
     def reopen():
-        return wiki_sqlite.SQLiteStore(db).as_wiki(
+        return wiki_bootstrap.build_wiki(wiki_bootstrap.SQLiteStorage(
+            db,
             may_read=lambda actor, name: actor == "editor",
             may_update=may_update,
-        )
+        ))
 
     engine = reopen()
     assert engine.update_revision(PAGE, current.text, expected_revision=1, actor="editor") == current
     contract(reopen, "editor", "outsider")
     expected = wiki.Revision(3, ACL + "공통 저장소 계약\n")
     assert ("editor", PAGE, expected, ACL + "Stale write\n") in seen
-    read_only = wiki_sqlite.SQLiteStore(db).as_wiki(may_read=lambda actor, name: actor == "editor")
+    read_only = wiki_bootstrap.build_wiki(wiki_bootstrap.SQLiteStorage(
+        db, may_read=lambda actor, name: actor == "editor",
+    ))
     raises(wiki.WriteDenied, read_only.update_revision, PAGE, "Forbidden\n",
            expected_revision=3, actor="editor")
     reopened = subprocess.run(
@@ -101,10 +104,11 @@ def rollback_and_race(directory):
         return actor == "editor" and current is not None
 
     def open_wiki():
-        return wiki_sqlite.SQLiteStore(db).as_wiki(
+        return wiki_bootstrap.build_wiki(wiki_bootstrap.SQLiteStorage(
+            db,
             may_read=lambda actor, name: actor == "editor",
             may_update=may_update,
-        )
+        ))
 
     with closing(sqlite3.connect(db)) as connection:
         # RAISE(FAIL) leaves the INSERT's effects pending until rollback.
@@ -144,17 +148,21 @@ def rollback_and_race(directory):
 
 def verify(seed):
     assert (seed / ".moin-http-fixture").is_file(), "expected a disposable legacy seed"
-    filesystem = engine_at(seed)
+
+    def open_filesystem():
+        return wiki_bootstrap.build_wiki(wiki_bootstrap.FilesystemStorage(config_at(seed)))
+
+    filesystem = open_filesystem()
     editor = actor_at(seed, "FixtureEditor")
     outsider = actor_at(seed, "FixtureOutsider")
     first = filesystem.read_revision(PAGE, 1, actor=editor)
     current = filesystem.read_revision(PAGE, actor=editor)
-    contract(lambda: engine_at(seed), editor, outsider)
+    contract(open_filesystem, editor, outsider)
     with TemporaryDirectory() as temporary:
         directory = Path(temporary)
         sqlite_contract(directory, first, current)
         rollback_and_race(directory)
-    print("Filesystem and SQLite revision contract, SQLite process reopen, race, and rollback passed")
+    print("Filesystem and SQLite bootstrap contract, SQLite process reopen, race, and rollback passed")
 
 
 if __name__ == "__main__":

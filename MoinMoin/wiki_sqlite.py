@@ -2,10 +2,11 @@
 
 from contextlib import closing
 from functools import partial
+from os import PathLike
 from pathlib import Path
 import sqlite3
 
-from MoinMoin.wiki import Revision, RevisionConflict, SaveRejected, Wiki, WriteDenied, WriteFailed
+from MoinMoin.wiki import Revision, RevisionConflict, SaveRejected, UpdatePolicy, Wiki, WriteDenied, WriteFailed
 
 
 _MAX_REVISION = 2**63 - 1
@@ -14,8 +15,9 @@ _MAX_REVISION = 2**63 - 1
 class SQLiteStore:
     """Store one wiki's page history in a SQLite database file."""
 
-    def __init__(self, path):
+    def __init__(self, path: str | PathLike[str], *, may_update: UpdatePolicy | None = None):
         self._path = Path(path).resolve()
+        self._may_update = may_update
 
     def _connect(self):
         return sqlite3.connect(self._path.as_uri() + "?mode=rw", uri=True)
@@ -58,6 +60,15 @@ class SQLiteStore:
         """
         updater = None if may_update is None else partial(self._update, may_update)
         return Wiki(self, may_read=may_read, update=updater)
+
+    def commit_revision(
+        self, page_name: str, text: str, expected_revision: int, *, actor: object, comment: str,
+    ) -> Revision:
+        """Authorize and commit a revision under the configured SQLite transaction."""
+        if self._may_update is None:
+            raise WriteDenied("this wiki has no configured updater")
+        return self._update(self._may_update, page_name, text, expected_revision,
+                            actor=actor, comment=comment)
 
     def read_revision(self, page_name, number):
         if number is not None and number > _MAX_REVISION:

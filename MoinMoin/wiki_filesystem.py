@@ -30,7 +30,7 @@ class FilesystemStore:
         page.rev = number
         return Revision(number, page.get_raw_body())
 
-    def update_revision(self, page_name, text, expected_revision, *, actor, comment):
+    def commit_revision(self, page_name, text, expected_revision, *, actor, comment):
         from MoinMoin.PageEditor import PageEditor
 
         context = _FilesystemContext(self.cfg, actor)
@@ -50,6 +50,8 @@ class FilesystemStore:
         except PageEditor.SaveError as exc:
             raise SaveRejected(exc.message) from exc
         return Revision(number, text)
+
+    update_revision = commit_revision
 
 
 def read_request_revision(request, page_name, number):

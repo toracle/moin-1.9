@@ -33,6 +33,21 @@ first = wiki.read_revision("한글문서", 1, actor=actor)
 
 A `Revision` carries `number` and `text`. The API raises `ReadDenied` when the applicable policy denies access and `RevisionNotFound` when a permitted lookup finds no revision. The default file adapter reuses Moin's page, account and ACL implementations. Custom policy and group plugins using HTTP-specific context features are outside the verified headless profile. Embedders can supply a store and authorization policy using `Wiki(store, may_read=policy)`.
 
+### Select storage at application startup
+
+```python
+from MoinMoin.wiki_bootstrap import FilesystemStorage, SQLiteStorage, build_wiki
+
+# Pass one configured option from your application startup code.
+storage = FilesystemStorage(cfg)
+# For an existing initialized SQLite database, pass SQLiteStorage instead.
+# storage = SQLiteStorage("wiki.sqlite3", may_read=read_policy, may_update=edit_policy)
+wiki = build_wiki(storage)
+current = wiki.read_revision("한글문서", actor=actor)
+```
+
+`build_wiki` uses the selected adapter without initializing or migrating stored data. `Wiki.from_store(store, may_read=policy)` accepts any `RevisionStore` with `read_revision` and `commit_revision`. The commit operation authorizes the edit and checks the expected revision against the state used to publish the new revision. The filesystem configuration supplies the existing Moin policy. SQLite settings take the application's read and edit policy callables. The application supplies its verified actor to each call.
+
 Browser `raw` and XML-RPC `getPage` and `getPageVersion` use the same read operation with the original request's permission policy. The HTTP fixture checks request-dependent custom policy, underlay selection, numeric legacy revision selectors, browser CRLF and MIME, and RPC faults and binary payloads.
 
 ## Headless HTML fragments

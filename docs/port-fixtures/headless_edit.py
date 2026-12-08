@@ -33,7 +33,7 @@ class ContentPolicy(Permissions):
         return "Policy refusal" not in newtext and super().save(editor, newtext, rev, **options)
 
 
-def engine_at(directory, events=()):
+def config_at(directory, events=()):
     class Config(DefaultConfig):
         data_dir = str(directory)
         data_underlay_dir = None
@@ -45,7 +45,11 @@ def engine_at(directory, events=()):
 
     cfg = Config(__name__)
     cfg.event_handlers += list(events)
-    return wiki.Wiki.from_filesystem(cfg)
+    return cfg
+
+
+def engine_at(directory, events=()):
+    return wiki.Wiki.from_filesystem(config_at(directory, events))
 
 
 def actor_at(directory, name):

@@ -1,6 +1,8 @@
 """Read and edit wiki revisions without an HTTP request or presentation layer."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Protocol, Self
 
 
 class ReadDenied(PermissionError):
@@ -40,6 +42,28 @@ class Revision:
     text: str
 
 
+ReadPolicy = Callable[[object, str], bool]
+UpdatePolicy = Callable[[object, str, Revision | None, str], bool]
+
+
+class RevisionStore(Protocol):
+    """Storage operations for the ordinary revision profile.
+
+    Store implementations authorize edits and check the base revision against
+    the same state used to commit. A rejected edit must not publish a revision.
+    """
+
+    def read_revision(self, page_name: str, number: int | None) -> Revision | None:
+        """Return current or historical source, or None when absent."""
+        ...
+
+    def commit_revision(
+        self, page_name: str, text: str, expected_revision: int, *, actor: object, comment: str,
+    ) -> Revision:
+        """Publish one revision after authorization and a successful base comparison."""
+        ...
+
+
 @dataclass(frozen=True)
 class AuthenticatedActor:
     """An identity asserted by trusted embedding code for the configured wiki.
@@ -67,12 +91,17 @@ class Wiki:
         self._update = update
 
     @classmethod
+    def from_store(cls, store: RevisionStore, *, may_read: ReadPolicy) -> Self:
+        """Compose a wiki from an adapter with conditional revision commits."""
+        return cls(store, may_read=may_read, update=store.commit_revision)
+
+    @classmethod
     def from_filesystem(cls, cfg):
         """Open a configured Moin wiki using its legacy storage and policy."""
         from MoinMoin.wiki_filesystem import FilesystemStore
 
         store = FilesystemStore(cfg)
-        return cls(store, may_read=store.may_read, update=store.update_revision)
+        return cls.from_store(store, may_read=store.may_read)
 
     def read_revision(self, page_name, number=None, *, actor):
         """Return a permitted revision, with None selecting the current one."""
