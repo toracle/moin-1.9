@@ -101,6 +101,73 @@ The adapter stores Unicode page source, edit comments, and immutable revision hi
 
 The acceptance suite checks the same reads, authorization outcomes, edits, and stale-revision conflict on both adapters. The SQLite fixture opens the database in a new Python process, exercises a two-connection race, and forces a statement failure after an insertion to verify that rollback leaves no orphan revision.
 
+## Opt-in S3 revisions
+
+Install the optional SDK with `pip install '.[s3]'` from the source checkout,
+or install a built wheel with its `[s3]` extra. The base package can open
+filesystem and SQLite wikis without the SDK.
+
+```python
+from MoinMoin.wiki_bootstrap import S3Storage, build_wiki
+from MoinMoin.wiki_s3 import S3Store
+
+bucket, prefix = "my-existing-bucket", "wiki-one"
+# One-time provisioning by a trusted store owner.
+S3Store(bucket, prefix=prefix).create_page("FrontPage", "Original text")
+
+# The application supplies identities and authorization.
+engine = build_wiki(S3Storage(
+    bucket,
+    prefix=prefix,
+    may_read=lambda actor, page: actor in {"editor", "reader"},
+    may_update=lambda actor, page, current, text: actor == "editor",
+))
+updated = engine.update_revision(
+    "FrontPage", "Updated text", expected_revision=1, actor="editor",
+)
+assert engine.read_revision("FrontPage", actor="reader") == updated
+```
+
+The SDK uses its standard configuration and credentials. To supply a
+preconfigured boto3 S3 client, pass `client=` when opening the store or
+constructing `S3Storage`. Use a separate prefix for each wiki. This backend
+implements ordinary headless page revisions. Browser and XML-RPC actions
+still use their legacy filesystem profile.
+
+For each page the store uses one `head` JSON object and immutable revision
+objects keyed by write-attempt ID under `moin-revisions-v1/<page-name-hash>/`.
+Creating an object uses `If-None-Match: *` and updating the head uses the
+previous head's ETag with `If-Match`. Readers start from the head and only
+see reachable revisions. A historical read takes one object read per step
+back from the head. Operators should keep the prefix under the store's
+exclusive write control and preserve all reachable revision objects. A
+failed publication can leave an unreferenced candidate. The adapter does
+not automatically delete candidates or committed history. An expiry policy
+over the entire revision prefix would remove committed history too.
+
+If acknowledgement of a head update is lost, the store inspects the head and
+up to 64 subsequent commits to establish whether that attempt committed.
+`WriteIndeterminate.attempt_id` identifies an attempt whose outcome could not
+be established. A trusted caller can look it up using
+`S3Store.committed_attempt(page_name, attempt_id)`. A missing match means
+the attempt was absent from the history seen by that read. If a request is
+still in flight, a later read can yield a different result.
+
+The application needs `s3:GetObject` and `s3:PutObject` for its prefix and
+`s3:ListBucket` on the bucket so the service distinguishes a missing key from
+access denied. The bucket must support atomic conditional writes and
+strongly consistent reads. Verify these operations before using an
+S3-compatible provider.
+[Amazon S3 conditional writes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html)
+· [Amazon S3 GetObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html)
+
+Run `bash docs/port-fixtures/s3_acceptance.sh /path/to/installed/python` with
+the S3 extra installed. It starts a disposable pinned MinIO container on
+loopback and exercises a real two-client race, orphan visibility, lost
+acknowledgements, and recovery. With six revisions, the fixture checks that
+the latest read takes two object requests and the oldest takes seven. The
+fixture requires Docker.
+
 ## Routes and discovery
 
 | Route or dispatch path | Evidence |

@@ -34,6 +34,14 @@ class WriteFailed(OSError):
     """The store reported an operational failure while saving."""
 
 
+class WriteIndeterminate(WriteFailed):
+    """The store could not establish whether a write attempt committed."""
+
+    def __init__(self, attempt_id: str):
+        self.attempt_id = attempt_id
+        super().__init__(f"could not establish the result of write attempt {attempt_id}")
+
+
 @dataclass(frozen=True)
 class Revision:
     """A page's revision number and Unicode wiki source."""

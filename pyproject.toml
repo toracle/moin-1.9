@@ -1,3 +1,18 @@
 [build-system]
 requires = ["setuptools>=70.1"]
 build-backend = "setuptools.build_meta"
+
+[project]
+name = "moin"
+requires-python = ">=3.11"
+dynamic = ["version", "description", "readme", "license", "authors", "classifiers", "keywords", "urls"]
+
+[project.scripts]
+moin = "MoinMoin.script.moin:run"
+
+[project.optional-dependencies]
+s3 = ["boto3>=1.44.20,<2"]
+
+[tool.setuptools]
+# Retain setup.py's explicit package_data and data_files selection.
+include-package-data = false
