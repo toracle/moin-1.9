@@ -49,10 +49,12 @@ def verify(directory):
     with make_server("127.0.0.1", 0, None, handler_class=QuietHandler) as server:
         origin = f"http://127.0.0.1:{server.server_port}"
 
-        def install_app():
-            wiki = Wiki.from_store(SQLiteStore(revisions), may_read=may_read)
+        def install_app(*, allow_edits=False):
+            wiki = Wiki.from_store(SQLiteStore(revisions, may_update=lambda actor, *_: actor == MANAGER),
+                                   may_read=may_read)
             app = WikiHttpApp(wiki, authenticate, SQLiteSessionStore(sessions), origin=origin,
-                              home_page=PAGE, script_root=MOUNT, session_lifetime=5, clock=lambda: now)
+                              home_page=PAGE, script_root=MOUNT, session_lifetime=5, clock=lambda: now,
+                              allow_edits=allow_edits)
 
             def mounted(environ, start_response):
                 assert environ["PATH_INFO"].startswith(MOUNT + "/")
@@ -104,6 +106,17 @@ def verify(directory):
             request(page + "?rev=99", 404, headers=reader)
             request(page + "?rev=1&rev=2", 400, headers=reader)
             request(page, 303, headers={"Cookie": "moin_session=invalid"})
+            assert install_app(allow_edits=True) == page
+            edit = page.replace(MOUNT + "/pages/", MOUNT + "/edit/", 1)
+            form, _ = request(edit, 200, headers=manager)
+            assert f'action="{edit}"' in form and 'name="revision" value="2"' in form
+            form_headers = {"Origin": origin, "Content-Type": "application/x-www-form-urlencoded"}
+            update = urlencode({"revision": 2, "text": BODY + "\r\nNew line"})
+            request(edit, 403, method="POST", headers={**reader, **form_headers}, body=update)
+            _, saved = request(edit, 303, method="POST", headers={**manager, **form_headers}, body=update)
+            assert saved["Location"] == page
+            assert "New line" in request(page, 200, headers=reader)[0]
+            assert "New line" not in request(page + "?rev=2", 200, headers=reader)[0]
             request(MOUNT + "/logout", 405, headers=manager)
             request(MOUNT + "/logout", 403, method="POST", headers=manager)
             assert BODY in request(page, 200, headers=manager)[0]
@@ -134,4 +147,4 @@ def verify(directory):
 if __name__ == "__main__":
     with TemporaryDirectory() as temporary:
         verify(Path(temporary))
-    print("Installed wiki HTTP login, protected current and historical reads, expiry, and revocation passed")
+    print("Installed wiki HTTP login, protected reads and edits, expiry, and revocation passed")

@@ -20,6 +20,7 @@ from headless_fragment import may_update as may_update_fragment  # noqa: E402
 from headless_fragment import seed_fragments, verify_fragments  # noqa: E402
 from headless_lambda import can_edit as can_edit_lambda  # noqa: E402
 from headless_lambda import seed as seed_lambda, verify as verify_lambda  # noqa: E402
+from headless_lambda import verify_edits as verify_lambda_edits  # noqa: E402
 from headless_policy import READER, seed_protected_page, verify_protected_reads  # noqa: E402
 sys.path.pop(0)
 
@@ -262,10 +263,12 @@ def lambda_sessions(endpoint):
     first, second = client_at(endpoint), client_at(endpoint)
     prefix = "lambda"
     revisions = wiki_s3.S3Store(BUCKET, prefix=prefix, client=first, may_update=can_edit_lambda)
+    second_revisions = wiki_s3.S3Store(BUCKET, prefix=prefix, client=second, may_update=can_edit_lambda)
     sessions = wiki_s3_sessions.S3SessionStore(BUCKET, prefix=prefix, client=first)
+    second_sessions = wiki_s3_sessions.S3SessionStore(BUCKET, prefix=prefix, client=second)
     seed_lambda(revisions)
-    verify_lambda(revisions, sessions, wiki_s3.S3Store(BUCKET, prefix=prefix, client=second),
-                  wiki_s3_sessions.S3SessionStore(BUCKET, prefix=prefix, client=second))
+    verify_lambda(revisions, sessions, second_revisions, second_sessions)
+    verify_lambda_edits(revisions, sessions, second_revisions, second_sessions)
     digest = "d" * 64
     record = Session(wiki.AuthenticatedActor("manager", "fixture"), 123)
     sessions.create(digest, record)
@@ -281,7 +284,7 @@ def lambda_sessions(endpoint):
                                 expected_params={"Bucket": BUCKET, "Key": f"lambda/moin-sessions-v1/{digest}"})
         assert expect(ClientError, sessions.get, digest).response["Error"]["Code"] == "AccessDenied"
     assert Path(wiki_s3_sessions.__file__).resolve().is_relative_to(sysconfig.get_path("purelib"))
-    print("Installed Lambda v2 payload with two MinIO clients and shared S3 sessions passed")
+    print("Installed Lambda v2 payload with two MinIO clients, shared S3 sessions and conditional edits passed")
 
 
 if __name__ == "__main__":

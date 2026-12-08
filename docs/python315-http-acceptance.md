@@ -291,6 +291,23 @@ supplies that prefix as `SCRIPT_NAME` and passes the remaining route in
 revisions and persisted sessions, injected fixture credentials, and
 different Include visibility for two authenticated readers of the same URL.
 
+### Conditional page edits
+
+Set `allow_edits=True` on `WikiHttpApp` and supply a revision store
+with a `may_update` policy to enable edits of existing pages. On
+`/edit/<page>` the signed-in user loads the current source under the page
+read policy. A same-origin POST submits that revision number and the new
+source. The store evaluates the proposed write under its update policy and
+checks the expected revision before committing. Successful edits redirect
+to the page. A stale edit returns 409 and links to the latest revision. A
+save whose result could not be confirmed returns 503 with the same link so
+the user can check what persisted before submitting again.
+
+The installed SQLite and MinIO fixtures submit the same base revision from
+two independently configured handlers and check that a single edit becomes
+current. The previous revision remains readable. The WSGI fixture also
+checks the edit form and submission through loopback HTTP.
+
 ### API Gateway HTTP API v2 and S3 sessions
 
 Compose the same application and add the Lambda transport at startup.
