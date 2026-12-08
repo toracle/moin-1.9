@@ -1,11 +1,13 @@
 """Exercise the installed S3 revision adapter against disposable MinIO."""
 
+from base64 import b64decode
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import sys
 import sysconfig
 from threading import Barrier
 from time import sleep
+from urllib.parse import quote, urlencode
 
 import boto3
 from botocore.config import Config
@@ -13,11 +15,16 @@ from botocore.exceptions import ClientError, ConnectionClosedError, EndpointConn
 from botocore.stub import Stubber
 
 from MoinMoin import wiki, wiki_bootstrap, wiki_s3, wiki_s3_sessions
+from MoinMoin.wiki_attachments import MAX_ATTACHMENT_BYTES
+from MoinMoin.wiki_http import WikiHttpApp
+from MoinMoin.wiki_lambda import LambdaHttpApp
+from MoinMoin.wiki_s3_attachments import S3AttachmentStore
 from MoinMoin.wiki_sessions import Session
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from headless_fragment import may_update as may_update_fragment  # noqa: E402
 from headless_fragment import seed_fragments, verify_fragments  # noqa: E402
+from headless_lambda import ORIGIN, PAGE as LAMBDA_PAGE, authenticate, event, invoke, login  # noqa: E402
 from headless_lambda import can_edit as can_edit_lambda  # noqa: E402
 from headless_lambda import seed as seed_lambda, verify as verify_lambda  # noqa: E402
 from headless_lambda import verify_edits as verify_lambda_edits  # noqa: E402
@@ -259,6 +266,47 @@ def history_read_cost(endpoint):
     print(f"Six-revision MinIO history: latest uses {latest} GETs, oldest uses {oldest} GETs")
 
 
+def lambda_attachments(endpoint):
+    client = client_at(endpoint)
+    prefix = "attachment-tests"
+    name = "그림 1.bin"
+    payload = b"\x00\xff\x19 test object"
+    owner = wiki_s3.S3Store(BUCKET, prefix=prefix, client=client)
+    owner.create_page(LAMBDA_PAGE, f"[[attachment:{name}|Download]]")
+    engine = wiki.Wiki.from_store(owner, may_read=lambda actor, _: actor and actor.account_id == "manager")
+    sessions = wiki_s3_sessions.S3SessionStore(BUCKET, prefix=prefix, client=client_at(endpoint))
+    attachment_reads = []
+    attachment_client = ObserveHead(client_at(endpoint), None, attachment_reads.append)
+    store = S3AttachmentStore(BUCKET, prefix=prefix, client=attachment_client)
+    key = store.object_key(LAMBDA_PAGE, name)
+    client.put_object(Bucket=BUCKET, Key=key, Body=payload)
+    client.put_object(Bucket=BUCKET, Key=store.object_key(LAMBDA_PAGE, "large.bin"),
+                      Body=b"x" * (MAX_ATTACHMENT_BYTES + 1))
+    handler = LambdaHttpApp(WikiHttpApp(engine, authenticate, sessions, origin=ORIGIN,
+                                       home_page=LAMBDA_PAGE, script_root="/wiki", attachment_store=store))
+    manager, reader = login(handler, "manager"), login(handler, "reader")
+    page = quote(LAMBDA_PAGE, safe="/")
+    path = f"/attachments/{page}"
+    query = urlencode({"name": name})
+    html = invoke(handler, event("GET", f"/pages/{page}", cookies=[manager]), 200)["body"]
+    assert f'href="/wiki{path}?{query}">Download</a>' in html
+    invoke(handler, event("GET", path, query=query, cookies=[reader]), 403)
+    assert attachment_reads == []
+    response = invoke(handler, event("GET", path, query=query, cookies=[manager]), 200)
+    assert response["isBase64Encoded"] is True and b64decode(response["body"]) == payload
+    assert response["headers"]["content-type"] == "application/octet-stream"
+    assert response["headers"]["content-disposition"] == "attachment; filename*=UTF-8''" + quote(name)
+    assert attachment_reads == [{"Bucket": BUCKET, "Key": key}]
+    invoke(handler, event("GET", path, query="name=missing.bin", cookies=[manager]), 404)
+    invoke(handler, event("GET", path, query="name=large.bin", cookies=[manager]), 413)
+    with Stubber(attachment_client.client) as errors:
+        errors.add_client_error("get_object", service_error_code="AccessDenied", http_status_code=403,
+                                expected_params={"Bucket": BUCKET, "Key": key})
+        unavailable = invoke(handler, event("GET", path, query=query, cookies=[manager]), 503)
+        assert key not in unavailable["body"] and name not in unavailable["body"]
+    print("Installed Lambda v2 payload returned bounded S3 attachment bytes through the handler")
+
+
 def lambda_sessions(endpoint):
     first, second = client_at(endpoint), client_at(endpoint)
     prefix = "lambda"
@@ -297,6 +345,7 @@ if __name__ == "__main__":
     protected_reads(endpoint)
     rendered_fragments(endpoint)
     lambda_sessions(endpoint)
+    lambda_attachments(endpoint)
     race(endpoint)
     failed_publication(endpoint)
     lost_ack(endpoint)

@@ -10,11 +10,14 @@ import logging
 import re
 import secrets
 import time
-from urllib.parse import parse_qs, quote, urlsplit
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 from MoinMoin.wiki import (
     AuthenticatedActor, ReadDenied, RevisionConflict, RevisionNotFound, SaveRejected, Wiki,
     WriteDenied, WriteIndeterminate,
+)
+from MoinMoin.wiki_attachments import (
+    AttachmentNotFound, AttachmentReader, AttachmentStore, AttachmentTooLarge, valid_attachment_name,
 )
 from MoinMoin.wiki_fragment import RevisionHtmlRenderer
 from MoinMoin.wiki_sessions import Session, SessionStore
@@ -66,6 +69,7 @@ class WikiHttpApp:
         self, wiki: Wiki, authenticate: Callable[[str, str], AuthenticatedActor | None],
         sessions: SessionStore, *, origin: str, home_page: str, script_root: str = "",
         session_lifetime: int = 3600, clock: Callable[[], float] = time.time, allow_edits: bool = False,
+        attachment_store: AttachmentStore | None = None,
     ):
         parsed = urlsplit(origin)
         secure = parsed.scheme == "https"
@@ -88,10 +92,19 @@ class WikiHttpApp:
         self._session_lifetime = session_lifetime
         self._clock = clock
         self._allow_edits = allow_edits
-        self._renderer = RevisionHtmlRenderer(wiki.read_revision, page_url=self.page_url)
+        self._attachments = AttachmentReader(wiki, attachment_store) if attachment_store is not None else None
+        self._renderer = RevisionHtmlRenderer(
+            wiki.read_revision, page_url=self.page_url,
+            attachment_url=self._attachment_url if self._attachments is not None else None,
+        )
 
     def page_url(self, name: str) -> str:
         return self._script_root + "/pages/" + quote(name, safe="/")
+
+    def _attachment_url(self, page: str, name: str) -> str | None:
+        if not valid_attachment_name(name):
+            return None
+        return self._script_root + "/attachments/" + quote(page, safe="/") + "?" + urlencode({"name": name})
 
     def _edit_url(self, name: str) -> str:
         return self._script_root + "/edit/" + quote(name, safe="/")
@@ -148,6 +161,10 @@ class WikiHttpApp:
             return self._method_not_allowed("POST")
         if path == "/":
             return self._redirect(self._home) if method == "GET" else self._method_not_allowed("GET")
+        if self._attachments is not None and path.startswith("/attachments/") and _valid_name(path[13:]):
+            if method != "GET":
+                return self._method_not_allowed("GET")
+            return self._download(self._attachments, path[13:], query_string, headers)
         if self._allow_edits and path.startswith("/edit/") and _valid_name(path[6:]):
             return self._edit(method, path[6:], headers, body)
         if not path.startswith("/pages/") or not _valid_name(path[7:]):
@@ -162,6 +179,30 @@ class WikiHttpApp:
         except ValueError:
             return _html(HTTPStatus.BAD_REQUEST, "Invalid revision.")
         return self._read(path[7:], int(revision) if revision is not None else None, headers)
+
+    def _download(self, attachments: AttachmentReader, page: str, query_string: str, headers) -> HttpResponse:
+        try:
+            query = parse_qs(query_string, errors="strict", max_num_fields=1)
+            name, = query["name"]
+        except (KeyError, ValueError):
+            return _html(HTTPStatus.NOT_FOUND, "Attachment not found.")
+        actor = self._actor(headers)
+        try:
+            data = attachments.read(page, name, actor=actor)
+        except ReadDenied:
+            if actor is None:
+                return self._redirect(self._script_root + "/login")
+            return _html(HTTPStatus.FORBIDDEN, "Page access denied.")
+        except (AttachmentNotFound, RevisionNotFound):
+            return _html(HTTPStatus.NOT_FOUND, "Attachment not found.")
+        except AttachmentTooLarge:
+            return _html(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "Attachment is too large.")
+        disposition = "attachment; filename*=UTF-8''" + quote(name, safe="")
+        return HttpResponse(HTTPStatus.OK, (
+            *_RESPONSE_HEADERS,
+            ("Content-Type", "application/octet-stream"),
+            ("Content-Disposition", disposition),
+        ), data)
 
     def _read(self, name, revision, headers) -> HttpResponse:
         actor = self._actor(headers)

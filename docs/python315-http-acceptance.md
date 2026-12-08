@@ -357,3 +357,29 @@ payloads with SQLite. The MinIO fixture runs the same flow using two independent
 clients and applications sharing S3 revisions and sessions. These fixtures
 exercise local transport and persistence contracts. AWS IAM and the live
 API Gateway integration require a separate deployment check.
+
+### Bounded attachment downloads
+
+Pass `attachment_store=FilesystemAttachmentStore("/srv/wiki/data/pages")`
+to `WikiHttpApp` for the ordinary Moin data directory layout. Use a trusted
+directory managed by the operator. The adapter reads regular files and
+skips symlinks. For S3, pass `S3AttachmentStore(bucket,
+prefix="personal/wiki", client=client)` from `MoinMoin.wiki_s3_attachments`.
+The role needs `s3:GetObject` on the separate `moin-attachments-v1/` namespace
+in addition to the bucket access described above. Use
+`store.object_key(page_name, filename)` to provision attachment objects
+with a trusted producer. Keep attachment objects private.
+
+The supported markup is `[[attachment:filename|Label]]` for the page that
+contains the link, including a page rendered via Include. The download
+handler checks the current page ACL before opening the attachment. File
+bytes are served as a download through the application, with a 1 MiB
+limit to leave room for the buffered Lambda response after base64 encoding.
+The original Moin attachment action serves the normal file deployment.
+
+Back up the filesystem attachment tree with the page data. For S3, include
+both revision and attachment namespaces in backup and restore validation.
+The installed loopback and MinIO fixtures check a Unicode filename and
+binary payload, denied access, missing and oversized attachments, and
+storage failure. Live IAM, Lambda latency, and billing remain part of the
+deployment check.
