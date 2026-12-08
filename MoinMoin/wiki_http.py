@@ -12,7 +12,10 @@ import secrets
 import time
 from urllib.parse import parse_qs, quote, urlsplit
 
-from MoinMoin.wiki import AuthenticatedActor, ReadDenied, RevisionNotFound, Wiki
+from MoinMoin.wiki import (
+    AuthenticatedActor, ReadDenied, RevisionConflict, RevisionNotFound, SaveRejected, Wiki,
+    WriteDenied, WriteIndeterminate,
+)
 from MoinMoin.wiki_fragment import RevisionHtmlRenderer
 from MoinMoin.wiki_sessions import Session, SessionStore
 
@@ -22,6 +25,7 @@ _MAX_BODY = 64 * 1024
 _SESSION_TOKEN = re.compile(r"[0-9a-f]{64}")
 _UNSAFE_NAME = re.compile(r"[\x00-\x1f\x7f\\]")
 _SCRIPT_ROOT = re.compile(r"(?:/[A-Za-z0-9._~-]+)*")
+_REVISION_NUMBER = re.compile(r"[1-9][0-9]{0,18}")
 _RESPONSE_HEADERS = (
     ("Cache-Control", "private, no-store"),
     ("X-Content-Type-Options", "nosniff"),
@@ -49,7 +53,7 @@ def _valid_name(name: str) -> bool:
 
 
 class WikiHttpApp:
-    """Serve ordinary page reads, with an optional mount and caller-owned credentials.
+    """Serve ordinary page reads and opt-in edits with caller-owned credentials.
 
     The trusted `authenticate(account, password)` callback returns a verified
     actor or None and is responsible for credential verification and rate limiting.
@@ -61,7 +65,7 @@ class WikiHttpApp:
     def __init__(
         self, wiki: Wiki, authenticate: Callable[[str, str], AuthenticatedActor | None],
         sessions: SessionStore, *, origin: str, home_page: str, script_root: str = "",
-        session_lifetime: int = 3600, clock: Callable[[], float] = time.time,
+        session_lifetime: int = 3600, clock: Callable[[], float] = time.time, allow_edits: bool = False,
     ):
         parsed = urlsplit(origin)
         secure = parsed.scheme == "https"
@@ -83,10 +87,14 @@ class WikiHttpApp:
         self._secure_cookie = secure
         self._session_lifetime = session_lifetime
         self._clock = clock
+        self._allow_edits = allow_edits
         self._renderer = RevisionHtmlRenderer(wiki.read_revision, page_url=self.page_url)
 
     def page_url(self, name: str) -> str:
         return self._script_root + "/pages/" + quote(name, safe="/")
+
+    def _edit_url(self, name: str) -> str:
+        return self._script_root + "/edit/" + quote(name, safe="/")
 
     def handle(
         self, method: str, path: str, query_string: str = "", *,
@@ -140,6 +148,8 @@ class WikiHttpApp:
             return self._method_not_allowed("POST")
         if path == "/":
             return self._redirect(self._home) if method == "GET" else self._method_not_allowed("GET")
+        if self._allow_edits and path.startswith("/edit/") and _valid_name(path[6:]):
+            return self._edit(method, path[6:], headers, body)
         if not path.startswith("/pages/") or not _valid_name(path[7:]):
             return _html(HTTPStatus.NOT_FOUND, "Page not found.")
         if method != "GET":
@@ -147,16 +157,14 @@ class WikiHttpApp:
         try:
             query = parse_qs(query_string, keep_blank_values=True, errors="strict", max_num_fields=16)
             revision, = query.get("rev", (None,))
-            if revision is not None and not re.fullmatch(r"[1-9][0-9]{0,18}", revision):
+            if revision is not None and not _REVISION_NUMBER.fullmatch(revision):
                 raise ValueError("invalid revision")
         except ValueError:
             return _html(HTTPStatus.BAD_REQUEST, "Invalid revision.")
         return self._read(path[7:], int(revision) if revision is not None else None, headers)
 
     def _read(self, name, revision, headers) -> HttpResponse:
-        digest = self._session_digest(headers)
-        session = self._sessions.get(digest) if digest else None
-        actor = session.actor if session and self._clock() < session.expires_at else None
+        actor = self._actor(headers)
         try:
             html = self._wiki.render_revision(name, revision, actor=actor, renderer=self._renderer)
         except ReadDenied:
@@ -166,9 +174,69 @@ class WikiHttpApp:
         except RevisionNotFound:
             return _html(HTTPStatus.NOT_FOUND, "Page not found.")
         if actor is not None:
+            if self._allow_edits and revision is None:
+                html += f'<p><a href="{escape(self._edit_url(name))}">Edit page</a></p>'
             logout = escape(self._script_root + "/logout", quote=True)
             html += f'<form method="post" action="{logout}"><button>Sign out</button></form>'
         return _html(HTTPStatus.OK, html)
+
+    def _edit(self, method, name, headers, body) -> HttpResponse:
+        if method not in {"GET", "POST"}:
+            return self._method_not_allowed("GET, POST")
+        actor = self._actor(headers)
+        if actor is None:
+            return self._redirect(self._script_root + "/login")
+        try:
+            revision = self._wiki.read_revision(name, actor=actor)
+        except ReadDenied:
+            return _html(HTTPStatus.FORBIDDEN, "Page access denied.")
+        except RevisionNotFound:
+            return _html(HTTPStatus.NOT_FOUND, "Page not found.")
+
+        if method == "GET":
+            # HTML consumes the first newline after the opening textarea tag.
+            return _html(HTTPStatus.OK, (
+                '<h1>Edit page</h1>'
+                f'<form method="post" action="{escape(self._edit_url(name))}">'
+                f'<input type="hidden" name="revision" value="{revision.number}">'
+                f'<label>Wiki source <textarea name="text" rows="20" cols="80">\n{escape(revision.text)}</textarea></label>'
+                '<button>Save page</button></form>'
+            ))
+        return self._save(name, actor, headers, body)
+
+    def _save(self, name, actor, headers, body) -> HttpResponse:
+        if headers.get("content-type", "").partition(";")[0].strip().lower() != "application/x-www-form-urlencoded":
+            return _html(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Expected a page edit form.")
+        try:
+            fields = parse_qs(body.decode("utf-8"), keep_blank_values=True, errors="strict", max_num_fields=2)
+            expected, = fields["revision"]
+            source, = fields["text"]
+            if not _REVISION_NUMBER.fullmatch(expected):
+                raise ValueError("invalid revision")
+        except (KeyError, ValueError):
+            return _html(HTTPStatus.BAD_REQUEST, "Invalid page edit form.")
+
+        source = source.replace("\r\n", "\n").replace("\r", "\n")
+        location = self.page_url(name)
+        latest = f'<p><a href="{escape(location)}">Open the latest revision</a></p>'
+        try:
+            self._wiki.update_revision(name, source, expected_revision=int(expected), actor=actor)
+        except WriteDenied:
+            return _html(HTTPStatus.FORBIDDEN, "Page edit denied.")
+        except RevisionConflict:
+            return _html(HTTPStatus.CONFLICT, "<p>The page changed while you were editing.</p>" + latest)
+        except SaveRejected:
+            return _html(HTTPStatus.UNPROCESSABLE_ENTITY, "The edit was rejected.")
+        except WriteIndeterminate:
+            return _html(HTTPStatus.SERVICE_UNAVAILABLE, (
+                "<p>The save could not be confirmed. Check the latest revision before submitting again.</p>" + latest
+            ))
+        return self._redirect(location)
+
+    def _actor(self, headers) -> AuthenticatedActor | None:
+        digest = self._session_digest(headers)
+        session = self._sessions.get(digest) if digest else None
+        return session.actor if session and self._clock() < session.expires_at else None
 
     def _login_form(self, status=HTTPStatus.OK) -> HttpResponse:
         action = escape(self._script_root + "/login", quote=True)
