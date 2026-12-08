@@ -290,3 +290,53 @@ supplies that prefix as `SCRIPT_NAME` and passes the remaining route in
 `installed-headless-http.txt` records the loopback WSGI check with SQLite
 revisions and persisted sessions, injected fixture credentials, and
 different Include visibility for two authenticated readers of the same URL.
+
+### API Gateway HTTP API v2 and S3 sessions
+
+Compose the same application and add the Lambda transport at startup.
+The transport itself needs no AWS SDK. Install `moin[s3]` when using
+the S3 revision and session stores.
+
+```python
+import boto3
+
+from MoinMoin.wiki_bootstrap import S3Storage, build_wiki
+from MoinMoin.wiki_http import WikiHttpApp
+from MoinMoin.wiki_lambda import LambdaHttpApp
+from MoinMoin.wiki_s3_sessions import S3SessionStore
+
+client = boto3.client("s3")
+wiki = build_wiki(S3Storage(bucket, may_read, prefix="personal/wiki", client=client))
+sessions = S3SessionStore(bucket, prefix="personal/wiki", client=client)
+app = WikiHttpApp(wiki, authenticate, sessions, origin="https://wiki.example",
+                 home_page="Home", script_root="/wiki")
+handler = LambdaHttpApp(app)
+```
+
+Set `bucket`, the credential verifier and the page read policy at deployment.
+Use an HTTP API Lambda proxy integration with payload format `2.0`. For
+a custom-domain API mapping of `/wiki`, the client sees that prefix and
+API Gateway supplies an integration-relative `rawPath` without it. Mount
+and origin are fixed by deployment. Keep the browser-facing origin HTTPS
+and allow Lambda invocations through the configured API Gateway integration.
+The adapter passes the browser's `Origin` header through to the existing
+POST check and does not derive the configured origin from forwarded headers.
+[HTTP API payload format](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-develop-integrations-lambda.html)
+
+Use a dedicated private bucket for the wiki. The read-only page profile
+needs `s3:GetObject` on the revision namespace. Sessions need
+`s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on the separate
+`moin-sessions-v1/` namespace under the configured prefix. Grant
+`s3:ListBucket` on the dedicated bucket so S3 can report missing keys as
+404. S3 may return 403 for an absent key without this permission, and
+the app treats that as backend failure. Configure lifecycle cleanup on
+the session namespace according to the maximum session lifetime, including
+noncurrent versions if bucket versioning is enabled. The application checks
+expiry at request time and deletes the session on logout.
+[S3 GetObject permissions](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html)
+
+The installed fixture exercises representative v2 event and response
+payloads with SQLite. The MinIO fixture runs the same flow using two independent
+clients and applications sharing S3 revisions and sessions. These fixtures
+exercise local transport and persistence contracts. AWS IAM and the live
+API Gateway integration require a separate deployment check.

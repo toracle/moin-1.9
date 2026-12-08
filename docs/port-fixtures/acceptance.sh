@@ -37,6 +37,8 @@ tar -xf "$scratch/seed.tar" -C "$scratch/headless-sqlite"
     > "$results/installed-headless-storage.txt"
 "$venv_python" -I -B "$root/docs/port-fixtures/headless_http.py" \
     > "$results/installed-headless-http.txt"
+"$venv_python" -I -B "$root/docs/port-fixtures/headless_lambda.py" \
+    > "$results/installed-headless-lambda.txt"
 mkdir "$scratch/headless-edit" "$scratch/intervening"
 tar -xf "$scratch/seed.tar" -C "$scratch/headless-edit"
 tar -xf "$scratch/seed.tar" -C "$scratch/intervening"

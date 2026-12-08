@@ -10,12 +10,16 @@ from time import sleep
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError, ConnectionClosedError, EndpointConnectionError
+from botocore.stub import Stubber
 
-from MoinMoin import wiki, wiki_bootstrap, wiki_s3
+from MoinMoin import wiki, wiki_bootstrap, wiki_s3, wiki_s3_sessions
+from MoinMoin.wiki_sessions import Session
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from headless_fragment import may_update as may_update_fragment  # noqa: E402
 from headless_fragment import seed_fragments, verify_fragments  # noqa: E402
+from headless_lambda import can_edit as can_edit_lambda  # noqa: E402
+from headless_lambda import seed as seed_lambda, verify as verify_lambda  # noqa: E402
 from headless_policy import READER, seed_protected_page, verify_protected_reads  # noqa: E402
 sys.path.pop(0)
 
@@ -254,6 +258,32 @@ def history_read_cost(endpoint):
     print(f"Six-revision MinIO history: latest uses {latest} GETs, oldest uses {oldest} GETs")
 
 
+def lambda_sessions(endpoint):
+    first, second = client_at(endpoint), client_at(endpoint)
+    prefix = "lambda"
+    revisions = wiki_s3.S3Store(BUCKET, prefix=prefix, client=first, may_update=can_edit_lambda)
+    sessions = wiki_s3_sessions.S3SessionStore(BUCKET, prefix=prefix, client=first)
+    seed_lambda(revisions)
+    verify_lambda(revisions, sessions, wiki_s3.S3Store(BUCKET, prefix=prefix, client=second),
+                  wiki_s3_sessions.S3SessionStore(BUCKET, prefix=prefix, client=second))
+    digest = "d" * 64
+    record = Session(wiki.AuthenticatedActor("manager", "fixture"), 123)
+    sessions.create(digest, record)
+    assert expect(ClientError, sessions.create, digest, record).response["ResponseMetadata"]["HTTPStatusCode"] == 412
+    assert sessions.get(digest) == record
+    sessions.delete(digest)
+    assert sessions.get(digest) is None
+
+    # MinIO uses fixture administrator credentials. Validate error classification
+    # separately without claiming this exercises AWS IAM.
+    with Stubber(first) as errors:
+        errors.add_client_error("get_object", service_error_code="AccessDenied", http_status_code=403,
+                                expected_params={"Bucket": BUCKET, "Key": f"lambda/moin-sessions-v1/{digest}"})
+        assert expect(ClientError, sessions.get, digest).response["Error"]["Code"] == "AccessDenied"
+    assert Path(wiki_s3_sessions.__file__).resolve().is_relative_to(sysconfig.get_path("purelib"))
+    print("Installed Lambda v2 payload with two MinIO clients and shared S3 sessions passed")
+
+
 if __name__ == "__main__":
     assert Path(wiki_s3.__file__).resolve().is_relative_to(sysconfig.get_path("purelib"))
     endpoint = sys.argv[1]
@@ -263,6 +293,7 @@ if __name__ == "__main__":
     revisions(endpoint)
     protected_reads(endpoint)
     rendered_fragments(endpoint)
+    lambda_sessions(endpoint)
     race(endpoint)
     failed_publication(endpoint)
     lost_ack(endpoint)
