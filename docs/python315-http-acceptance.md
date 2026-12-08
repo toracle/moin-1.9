@@ -17,7 +17,7 @@ rm -f "$audit_requirements"
 uv build --no-sources
 ```
 
-Ruff and ty check the headless wiki entry point, its adapters, and the web page resolver. Ruff also checks the Python 3 headless and web-storage fixtures. The Docker acceptance runners exercise the installed package against the Python 2.7 reference and the S3 extra against MinIO. `pip-audit` checks the hash-pinned development and S3 dependencies in the active Python environment. Its coverage excludes the bundled libraries and assets under `MoinMoin/support` and the web static tree, as well as the Docker images.
+Ruff and ty check the headless wiki entry point, its adapters, and the web page resolver. Ruff also checks the Python 3 headless and web-storage fixtures. The acceptance runners exercise the installed package against the Python 2.7 reference in Docker and the S3 extra against MinIO. `pip-audit` checks the hash-pinned development and S3 dependencies in the active Python environment. Its coverage excludes the bundled libraries and assets under `MoinMoin/support` and the web static tree, as well as the Docker image and the MinIO binary.
 
 ## Reproduce
 
@@ -178,12 +178,13 @@ S3-compatible provider.
 [Amazon S3 conditional writes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html)
 · [Amazon S3 GetObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html)
 
-Run `bash docs/port-fixtures/s3_acceptance.sh /path/to/installed/python` with
-the S3 extra installed. It starts a disposable pinned MinIO container on
-loopback and exercises a real two-client race, orphan visibility, lost
-acknowledgements, and recovery. With six revisions, the fixture checks that
-the latest read takes two object requests and the oldest takes seven. The
-fixture requires Docker.
+Run `bash docs/port-fixtures/s3_acceptance.sh /path/to/installed/python` on
+Linux x86_64 or aarch64 with the S3 extra installed. It checks the SHA-256 of
+the official MinIO release binary and starts it as a disposable loopback
+process. Set `MOIN_FIXTURE_MINIO_BINARY` to reuse a downloaded copy of the same
+release. The fixture exercises a real two-client race, orphan visibility,
+lost acknowledgements, and recovery. With six revisions, it checks that the
+latest read takes two object requests and the oldest takes seven.
 
 ## Routes and discovery
 
