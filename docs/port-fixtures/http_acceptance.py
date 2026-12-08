@@ -41,6 +41,11 @@ sys.path.pop(0)
 
 PUBLIC = "FixturePublic"
 PUBLIC_TEXT = u"Fixture acceptance marker. See [[FixtureGroup]].\n"
+EDIT_RACE = "FixtureEditRace"
+EDIT_RACE_ACL = u"#acl FixtureMember:read,write All:read\n"
+EDIT_RACE_FIRST = EDIT_RACE_ACL + u"Original fixture text.\n"
+EDIT_RACE_CURRENT = EDIT_RACE_ACL + u"Committed XML-RPC text.\n"
+EDIT_RACE_DRAFT = EDIT_RACE_ACL + u"Unsaved browser draft.\n"
 COOKIE = "MOIN_SESSION_portfixture="
 REVISION_EPOCH = 1000000000
 REVISION_PAGE = u"합성리비전"
@@ -261,6 +266,7 @@ def scenarios(wiki, directory, profile):
         case("migration.merged_page", lambda: equal(wiki.as_user("getPage", "FixtureSync"), SECOND))
         page("migration.sync_tag", "/FixtureSync?action=showtags", markers=("RemoteFixture",))
         case("migration.original_revision", lambda: equal(wiki.as_user("getPageVersion", PAGE, 1), FIRST))
+        case("migration.edit_race", edit_race_history, wiki, directory)
         return cases
 
     if profile == "seed-sync":
@@ -410,6 +416,7 @@ def scenarios(wiki, directory, profile):
     case("action.bookmark", lambda: bookmark(wiki, prefix))
     case("action.quicklink.quickunlink", lambda: quicklinks(wiki, prefix))
     case("action.edit.save", edit_page, wiki, prefix)
+    case("action.edit.stale_draft_after_rpc_put", edit_race, wiki, directory)
     case("action.RenamePage", browser_rename, wiki)
     case("action.revert", browser_revert, wiki)
     case("action.DeletePage", browser_delete, wiki)
@@ -626,16 +633,75 @@ def client_info(wiki, directory):
 def edit_page(wiki, path):
     url = path + "?action=edit&editor=text"
     _, body = wiki.page(url, cookie=wiki.editor, markers=('name="savetext"',))
-    fields = {}
-    for field in ("rev", "ticket"):
-        match = re.search(('name="%s" value="([^"]+)"' % field).encode("ascii"), body)
-        assert match, field
-        fields[field] = match.group(1).decode("ascii")
+    fields = {"rev": form_field(body, "rev"), "ticket": ticket(body)}
     text = "Fixture browser edit marker.\n"
     fields.update(action="edit", editor="text", button_save="Save", savetext=text)
     result, _ = wiki.page(url, cookie=wiki.editor, form=fields, markers=("Fixture browser edit marker",))
     equal(wiki.wire("getPage", PUBLIC), text)
     return result
+
+
+def edit_race(wiki, directory):
+    created = equal(wiki.as_user("putPage", EDIT_RACE, EDIT_RACE_FIRST), True)
+    equal(wiki.wire("getPageInfo", EDIT_RACE)["version"], 1)
+    member = wiki.wire("getAuthToken", "FixtureMember", PASSWORD)
+    assert member and not isinstance(member, dict), member
+    url = "/" + EDIT_RACE + "?action=edit&editor=text"
+    initial, body = wiki.page(url, cookie=member, markers=("Original fixture text.",))
+    revision = equal(form_field(body, "rev"), "1")
+    original_ticket = ticket(body)
+
+    updated = equal(wiki.as_user("putPage", EDIT_RACE, EDIT_RACE_CURRENT), True)
+    persisted = edit_race_history(wiki, directory)
+    stale, conflict = wiki.page(
+        url, cookie=member, markers=("Edit conflict - other version:", "Edit conflict - your version:",
+                                    "Committed XML-RPC text.", "Unsaved browser draft."),
+        form={"action": "edit", "editor": "text", "button_save": "Save",
+              "savetext": EDIT_RACE_DRAFT, "rev": revision, "ticket": original_ticket})
+    equal(form_field(conflict, "rev"), "2")
+
+    reopened, body = wiki.page(url, cookie=member, markers=('name="button_load_draft"',))
+    draft_revision = equal(form_field(body, "draft_rev"), revision)
+    draft_timestamp = form_field(body, "draft_ts")
+    assert draft_timestamp.isdigit() and int(draft_timestamp) > 0
+    loaded, _ = wiki.page(
+        url, cookie=member, markers=("Unsaved browser draft.", "Committed XML-RPC text."),
+        form={"action": "edit", "editor": "text", "button_load_draft": "Load Draft",
+              "draft_ts": draft_timestamp, "draft_rev": draft_revision, "ticket": ticket(body)})
+    equal(edit_race_history(wiki, directory), persisted)
+    return {"rpc": [created, updated], "browser": [initial, stale, reopened, loaded],
+            "history": persisted}
+
+
+def edit_race_history(wiki, directory):
+    equal(wiki.wire("getPage", EDIT_RACE), EDIT_RACE_CURRENT)
+    equal(wiki.wire("getPageVersion", EDIT_RACE, 1), EDIT_RACE_FIRST)
+    equal(wiki.wire("getPageInfo", EDIT_RACE)["version"], 2)
+    page_directory = os.path.join(directory, "pages", EDIT_RACE)
+    with open(os.path.join(page_directory, "current"), "rb") as pointer:
+        equal(pointer.read(), b"00000002\n")
+    revision_directory = os.path.join(page_directory, "revisions")
+    equal(sorted(os.listdir(revision_directory)), ["00000001", "00000002"])
+    for revision, text in enumerate((EDIT_RACE_FIRST, EDIT_RACE_CURRENT), 1):
+        with open(os.path.join(revision_directory, "%08d" % revision), "rb") as source:
+            equal(source.read(), text.replace("\n", "\r\n").encode("utf-8"))
+
+    local, global_log = (os.path.join(root, "edit-log") for root in (page_directory, directory))
+    edits = []
+    for path in (local, global_log):
+        with open(path, "rb") as log:
+            entries = [line.split("\t") for line in log.read().decode("utf-8").splitlines()]
+        entries = [fields for fields in entries if fields[3] == EDIT_RACE]
+        equal([fields[1:4] for fields in entries],
+              [["00000001", "SAVENEW", EDIT_RACE], ["00000002", "SAVE", EDIT_RACE]])
+        for fields in entries:
+            assert fields[0].isdigit() and int(fields[0]) > 0, fields
+            assert fields[6], fields
+            equal(fields[7:], ["", ""])
+        equal(entries[0][6], entries[1][6])
+        edits.append(entries)
+    equal(*edits)
+    return [fields[1:] for fields in edits[0]]
 
 
 def browser_login_logout(wiki, path, private):
@@ -717,8 +783,12 @@ def quicklinks(wiki, path):
 
 
 def ticket(body):
-    match = re.search(br'name="ticket" value="([^"]+)"', body)
-    assert match, "missing ticket in action form"
+    return form_field(body, "ticket")
+
+
+def form_field(body, field):
+    match = re.search(('name="%s" value="([^"]+)"' % field).encode("ascii"), body)
+    assert match, "missing %s in action form" % field
     return match.group(1).decode("ascii")
 
 
