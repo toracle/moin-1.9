@@ -14,7 +14,7 @@ The runner archives upstream `8c6341e92bce1049214cd3abfdd0f29351480176`. The pin
 
 The runner compares status, redirect location, media headers, selected HTML markers, exact raw and attachment bytes, XML-RPC values and faults, and SHA-256 manifests of current pointers, revision data, and attachments. Normalization removes the ephemeral origin from local redirects and search URLs, compares uncompressed binary differences, and omits timestamps from newly produced recent-change summaries. Dates read from the shared seed are compared exactly. Both engines must meet the assertions. The per-engine JSON inventories and results stay in the output directory.
 
-On Python 3.15.2 and the pinned Python 2.7.18 baseline, 109 normal cases, 34 raw-revision cases, two RPC-disabled cases, and two local-mail cases passed. All seven legacy reopen assertions passed. The runner also verifies a direct Python read from the clean-installed wheel on a separate copy of the legacy seed.
+On Python 3.15.2 and the pinned Python 2.7.18 baseline, 109 normal cases, 34 raw-revision cases, two RPC-disabled cases, two local-mail cases, and three headless-edit reopen cases passed. All seven legacy reopen assertions passed. The runner also verifies direct Python reads and edits from the clean-installed wheel and exercises the revision contract across both stores.
 
 After the installed run, the original WSGI engine reopens the port's browser edit, attachment upload, reverted and deleted pages, merged text, and sync tag, and reads the original Unicode revision. The reopen process uses a fresh derived-cache directory. The separate [migration round trip](port-fixtures/run.sh) also checks both runtime directions, including the legacy engine reopening a newly written XML-RPC2 revision.
 
@@ -46,6 +46,32 @@ saved = wiki.update_revision("한글문서", current.text + "An edit from Python
 The file adapter supports updates to existing, ordinary local revisions. It uses Moin's content-aware save policy and existing pre-save and post-save events. It checks the base revision under the same filesystem lock used by the browser and XML-RPC writers. `WriteDenied` reports policy denial, `RevisionConflict` provides expected and actual revision numbers, `SaveRejected` reports validation or pre-save veto, and `WriteFailed` reports a storage failure. Post-commit notification failures are logged and the committed revision is returned.
 
 The acceptance run checks a real two-process race, a write through existing XML-RPC followed by a stale Python edit, and rejection before publication after an injected partial body write. Python 3.15 and the original Python 2.7 engine both view the resulting content through the browser and XML-RPC. Filesystem pointers, revision bodies, and edit logs retain their layout. A system crash or a partially failed append across the two independent legacy edit logs is outside the verified rollback behavior.
+
+## Opt-in SQLite revisions
+
+```python
+from MoinMoin.wiki_sqlite import SQLiteStore
+
+store = SQLiteStore("example-wiki.sqlite3")
+store.initialize()
+store.create_page("한글문서", "첫 번째 리비전\n")  # once, as the store owner
+
+# This trusted local example uses one in-process identity.
+editor = object()
+wiki = store.as_wiki(
+    may_read=lambda actor, page: actor is editor,
+    may_update=lambda actor, page, current, text: actor is editor and current is not None,
+)
+current = wiki.read_revision("한글문서", actor=editor)
+saved = wiki.update_revision("한글문서", "두 번째 리비전\n",
+                             expected_revision=current.number, actor=editor)
+```
+
+`read_policy(actor, page_name)` guards current and historic reads. `edit_policy(actor, page_name, current_revision, proposed_text)` is evaluated with the current revision from this database inside its write transaction. Make the update decision using those arguments. Omitting the edit policy creates a read-only Wiki API. A store owner initializes the database and seeds pages through `SQLiteStore`.
+
+The adapter stores Unicode page source, edit comments, and immutable revision history in one SQLite file. The highest committed revision is current. Each conditional edit acquires SQLite's writer lock before reading the current revision, applying the edit policy, and conditionally inserting the next revision. The adapter covers ordinary headless revisions. Moin's legacy file layout, underlay, ACL markup, and plugin behavior belong to the filesystem configuration. The shipped web and XML-RPC entry points continue to use that configuration. No file-wiki migration occurs when creating a SQLite store.
+
+The acceptance suite checks the same reads, authorization outcomes, edits, and stale-revision conflict on both adapters. The SQLite fixture opens the database in a new Python process, exercises a two-connection race, and forces a statement failure after an insertion to verify that rollback leaves no orphan revision.
 
 ## Routes and discovery
 

@@ -27,6 +27,10 @@ mkdir "$scratch/headless"
 tar -xf "$scratch/seed.tar" -C "$scratch/headless"
 "$venv_python" -I -B "$root/docs/port-fixtures/headless_read.py" "$scratch/headless/seed" \
     > "$results/installed-headless-read.txt"
+mkdir "$scratch/headless-sqlite"
+tar -xf "$scratch/seed.tar" -C "$scratch/headless-sqlite"
+"$venv_python" -I -B "$root/docs/port-fixtures/headless_sqlite.py" "$scratch/headless-sqlite/seed" \
+    > "$results/installed-headless-storage.txt"
 mkdir "$scratch/headless-edit" "$scratch/intervening"
 tar -xf "$scratch/seed.tar" -C "$scratch/headless-edit"
 tar -xf "$scratch/seed.tar" -C "$scratch/intervening"
