@@ -3,7 +3,13 @@ MoinMoin
 
 MoinMoin is a wiki engine - a software you can use to run your own wiki site.
 
-MoinMoin is written in Python (Python 2.7 is required).
+This port requires Python 3.11 or newer. The compatibility suite uses Python
+3.15 and compares the installed port with upstream MoinMoin on Python 2.7.
+
+From a checkout, use ``pip install .`` for the base package or
+``pip install '.[s3]'`` to add the SDK for the optional headless S3 adapter.
+See the `port and migration checks <docs/python315-http-acceptance.md>`_ for
+development setup and verification commands.
 
 Documentation
 =============

@@ -2,6 +2,23 @@
 
 A reader or editor should be able to use an installed Python 3.15 wiki over HTTP, with the same persisted content, access decisions, and client-visible responses as upstream 1.9.
 
+## Development checks
+
+Use `uv` and the tracked `uv.lock` to install the development tools and the S3 extra. The [Port checks workflow](../.github/workflows/port-checks.yml) uses Python 3.15.0rc2 for these checks and for the clean wheel installations.
+
+```sh
+uv sync --locked --extra s3 --python 3.15.0rc2
+uv run --locked --extra s3 ruff check
+uv run --locked --extra s3 ty check
+audit_requirements=$(mktemp)
+uv export --locked --extra s3 --no-emit-project --quiet --output-file "$audit_requirements"
+uv run --locked --extra s3 pip-audit --require-hashes -r "$audit_requirements"
+rm -f "$audit_requirements"
+uv build --no-sources
+```
+
+Ruff and ty check the headless wiki entry point, its adapters, and the web page resolver. Ruff also checks the Python 3 headless and web-storage fixtures. The Docker acceptance runners exercise the installed package against the Python 2.7 reference and the S3 extra against MinIO. `pip-audit` checks the hash-pinned development and S3 dependencies in the active Python environment. Its coverage excludes the bundled libraries and assets under `MoinMoin/support` and the web static tree, as well as the Docker images.
+
 ## Reproduce
 
 Build and install the Python 3.15 wheel in a clean virtual environment using the [port plan](python315-port-plan.md). From that checkout, run:
@@ -14,7 +31,7 @@ The runner archives upstream `8c6341e92bce1049214cd3abfdd0f29351480176`. The pin
 
 The runner compares status, redirect location, media headers, selected HTML markers, exact raw and attachment bytes, XML-RPC values and faults, and SHA-256 manifests of current pointers, revision data, and attachments. Normalization removes the ephemeral origin from local redirects and search URLs, compares uncompressed binary differences, and omits timestamps from newly produced recent-change summaries. Dates read from the shared seed are compared exactly. Both engines must meet the assertions. The per-engine JSON inventories and results stay in the output directory.
 
-On Python 3.15.2 and the pinned Python 2.7.18 baseline, 109 normal cases, 38 revision cases, two RPC-disabled cases, two local-mail cases, and three headless-edit reopen cases passed. All seven legacy reopen assertions passed. The runner also verifies direct Python reads, edits, and HTML fragments from the clean-installed wheel and exercises the revision contract across both stores.
+The pinned Python 2.7.18 baseline and the Python 3.15 port passed 110 normal cases, 38 revision cases, two RPC-disabled cases, two local-mail cases, and three headless-edit reopen cases. All eight legacy reopen assertions passed. The runner also verifies direct Python reads, edits, and HTML fragments from the clean-installed wheel and exercises the filesystem and SQLite revision contracts. The S3 fixture runs separately with its extra installed.
 
 After the installed run, the original WSGI engine reopens the port's browser edit, attachment upload, reverted and deleted pages, merged text, and sync tag, and reads the original Unicode revision. The reopen process uses a fresh derived-cache directory. The separate [migration round trip](port-fixtures/run.sh) also checks both runtime directions, including the legacy engine reopening a newly written XML-RPC2 revision.
 

@@ -2,7 +2,8 @@
 
 from functools import cached_property
 
-from MoinMoin import web  # initialize the bundled Werkzeug dependencies
+# Initialize the bundled Werkzeug dependencies before importing the formatter.
+from MoinMoin import web  # noqa: F401
 from MoinMoin.Page import Page
 from MoinMoin.formatter.text_html import Formatter
 from MoinMoin.web.utils import UniqueIDGenerator

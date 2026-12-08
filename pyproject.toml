@@ -13,6 +13,25 @@ moin = "MoinMoin.script.moin:run"
 [project.optional-dependencies]
 s3 = ["boto3>=1.44.20,<2"]
 
+[dependency-groups]
+dev = ["pip-audit", "ruff", "ty"]
+
 [tool.setuptools]
 # Retain setup.py's explicit package_data and data_files selection.
 include-package-data = false
+
+[tool.ruff]
+target-version = "py311"
+include = [
+    "MoinMoin/wiki.py",
+    "MoinMoin/wiki_*.py",
+    "MoinMoin/web/pages.py",
+    "docs/port-fixtures/headless_*.py",
+    "docs/port-fixtures/web_storage.py",
+]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+
+[tool.ty.src]
+include = ["MoinMoin/wiki.py", "MoinMoin/wiki_*.py", "MoinMoin/web/pages.py"]

@@ -21,6 +21,7 @@ dist
 .coverage.*
 .idea/
 .tox
+.venv/
 .vagrant
 .DS_Store
 

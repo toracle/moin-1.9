@@ -13,9 +13,10 @@ from threading import Barrier
 from MoinMoin import wiki, wiki_bootstrap, wiki_sqlite
 
 fixture_directory = str(Path(__file__).resolve().parent)
+# The isolated interpreter omits the script directory from its import path.
 sys.path.insert(0, fixture_directory)
-from headless_edit import ACL, PAGE, actor_at, config_at
-from headless_read import raises
+from headless_edit import ACL, PAGE, actor_at, config_at  # noqa: E402
+from headless_read import raises  # noqa: E402
 sys.path.remove(fixture_directory)
 
 

@@ -1,0 +1,58 @@
+name: Port checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  installed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      UV_PYTHON: "3.15.0rc2"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.15"
+      - name: Synchronize locked development tools
+        run: |
+          uv python install "$UV_PYTHON"
+          uv sync --locked --extra s3
+      - name: Lint and type check
+        run: |
+          uv run --locked --extra s3 ruff check
+          uv run --locked --extra s3 ty check
+      - name: Audit locked dependencies
+        run: |
+          uv export --locked --extra s3 --no-emit-project --quiet --output-file "$RUNNER_TEMP/audit.txt"
+          uv run --locked --extra s3 pip-audit --require-hashes -r "$RUNNER_TEMP/audit.txt"
+      - name: Build source distribution and install base wheel
+        run: |
+          uv build --no-sources --out-dir "$RUNNER_TEMP/dist"
+          uv venv "$RUNNER_TEMP/moin-base"
+          uv pip install --python "$RUNNER_TEMP/moin-base/bin/python" "$RUNNER_TEMP"/dist/*.whl
+          uv pip check --python "$RUNNER_TEMP/moin-base/bin/python"
+          "$RUNNER_TEMP/moin-base/bin/python" -I -c 'import importlib.util; from MoinMoin.wiki_bootstrap import build_wiki; assert importlib.util.find_spec("boto3") is None'
+      - name: Compare the installed port with Python 2.7
+        run: bash docs/port-fixtures/acceptance.sh "$RUNNER_TEMP/moin-base/bin/python" "$RUNNER_TEMP/acceptance"
+      - name: Check installed migration round trip
+        run: |
+          mkdir "$RUNNER_TEMP/upstream"
+          git archive 8c6341e92bce1049214cd3abfdd0f29351480176 | tar -xf - -C "$RUNNER_TEMP/upstream"
+          bash docs/port-fixtures/run.sh "$RUNNER_TEMP/upstream" "$RUNNER_TEMP/moin-base/bin/python" installed
+      - name: Verify the installed S3 extra
+        run: |
+          uv export --locked --no-dev --extra s3 --no-emit-project --no-hashes --quiet --output-file "$RUNNER_TEMP/s3-constraints.txt"
+          wheel_uri=$(uv run --locked --extra s3 python -c 'import sys; from pathlib import Path; print(next(Path(sys.argv[1]).glob("*.whl")).resolve().as_uri())' "$RUNNER_TEMP/dist")
+          uv venv "$RUNNER_TEMP/moin-s3"
+          uv pip install --python "$RUNNER_TEMP/moin-s3/bin/python" --constraint "$RUNNER_TEMP/s3-constraints.txt" "moin[s3] @ $wheel_uri"
+          uv pip check --python "$RUNNER_TEMP/moin-s3/bin/python"
+          bash docs/port-fixtures/s3_acceptance.sh "$RUNNER_TEMP/moin-s3/bin/python"
