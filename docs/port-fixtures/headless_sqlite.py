@@ -16,6 +16,9 @@ fixture_directory = str(Path(__file__).resolve().parent)
 # The isolated interpreter omits the script directory from its import path.
 sys.path.insert(0, fixture_directory)
 from headless_edit import ACL, PAGE, actor_at, config_at  # noqa: E402
+from headless_fragment import may_update as may_update_fragment  # noqa: E402
+from headless_fragment import seed_fragments, verify_fragments, verify_renderer_limits  # noqa: E402
+from headless_policy import READER, seed_protected_page, verify_protected_reads  # noqa: E402
 from headless_read import raises  # noqa: E402
 sys.path.remove(fixture_directory)
 
@@ -95,6 +98,27 @@ def reopen_database(db):
     print(saved.text, end="")
 
 
+def protected_reads(directory):
+    db = directory / "policy.sqlite3"
+    store = wiki_sqlite.SQLiteStore(db, may_update=lambda actor, *_: actor == READER)
+    store.initialize()
+    seed_protected_page(store)
+    verify_protected_reads(
+        wiki_sqlite.SQLiteStore(db),
+        wiki_sqlite.SQLiteStore(directory / "absent.sqlite3"),
+        sqlite3.OperationalError,
+    )
+
+
+def rendered_fragments(directory):
+    db = directory / "fragment.sqlite3"
+    store = wiki_sqlite.SQLiteStore(db, may_update=may_update_fragment)
+    store.initialize()
+    seed_fragments(store)
+    verify_fragments(wiki_sqlite.SQLiteStore(db))
+    verify_renderer_limits()
+
+
 def rollback_and_race(directory):
     db = directory / "race.sqlite3"
     store = wiki_sqlite.SQLiteStore(db)
@@ -162,8 +186,10 @@ def verify(seed):
     with TemporaryDirectory() as temporary:
         directory = Path(temporary)
         sqlite_contract(directory, first, current)
+        protected_reads(directory)
+        rendered_fragments(directory)
         rollback_and_race(directory)
-    print("Filesystem and SQLite bootstrap contract, SQLite process reopen, race, and rollback passed")
+    print("Filesystem and SQLite bootstrap, protected reads, HTML, process reopen, race, and rollback passed")
 
 
 if __name__ == "__main__":
