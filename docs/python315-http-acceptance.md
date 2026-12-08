@@ -259,3 +259,34 @@ WSGI applications share one filesystem page service per resolved wiki configurat
 | `FixtureEcho`, unknown method | Temporary wiki-local plugin dispatch and the unknown-method fault |
 
 Production follow-up requires a representative sanitized configuration and data copy, including deployed underlay, external authentication, custom plugins, and long-lived caches. The default fixture has no live wiki access or external side effects.
+
+## Opt-in protected HTTP application
+
+`WikiHttpApp` serves a limited read-only HTML profile over WSGI. Supply your
+wiki, a credential verifier, and a session store when the server starts.
+The credential verifier returns an `AuthenticatedActor` for an authenticated
+account or `None` and enforces the deployment's sign-in rate limits.
+
+```python
+from MoinMoin.wiki import Wiki
+from MoinMoin.wiki_http import WikiHttpApp
+from MoinMoin.wiki_sessions import SQLiteSessionStore
+from MoinMoin.wiki_sqlite import SQLiteStore
+
+sessions = SQLiteSessionStore("/srv/wiki/sessions.sqlite3")
+sessions.initialize()
+wiki = Wiki.from_store(SQLiteStore("/srv/wiki/revisions.sqlite3"), may_read=may_read)
+application = WikiHttpApp(wiki, authenticate, sessions,
+                         origin="https://wiki.example", home_page="Home")
+```
+
+The example assumes an existing revision database and deployment-supplied
+`authenticate(account, password)` and `may_read(actor, page)` functions. The
+origin must match the browser-facing scheme, host and port. With a prefix such
+as `/wiki`, set `script_root="/wiki"` and mount the WSGI app there. The server
+supplies that prefix as `SCRIPT_NAME` and passes the remaining route in
+`PATH_INFO`. Historical reads use `/pages/Home?rev=1`.
+
+`installed-headless-http.txt` records the loopback WSGI check with SQLite
+revisions and persisted sessions, injected fixture credentials, and
+different Include visibility for two authenticated readers of the same URL.
