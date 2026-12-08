@@ -23,6 +23,10 @@ legacy '
     python -B /test/http_acceptance.py legacy /tmp/seed seed-sync >/dev/null
     tar -C /tmp -cf - seed
 ' > "$scratch/seed.tar"
+mkdir "$scratch/headless"
+tar -xf "$scratch/seed.tar" -C "$scratch/headless"
+"$venv_python" -I -B "$root/docs/port-fixtures/headless_read.py" "$scratch/headless/seed" \
+    > "$results/installed-headless-read.txt"
 for profile in normal raw-revisions disabled-rpc local-mail; do
     legacy "tar -xf - -C /tmp; python -B /test/http_acceptance.py legacy /tmp/seed $profile" \
         < "$scratch/seed.tar" > "$results/legacy-$profile.json"

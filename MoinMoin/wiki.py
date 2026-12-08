@@ -1,0 +1,66 @@
+"""Read wiki revisions without an HTTP request or presentation layer."""
+
+from dataclasses import dataclass
+
+
+class ReadDenied(PermissionError):
+    """The actor may not read the page."""
+
+
+class RevisionNotFound(LookupError):
+    """The requested page revision is absent from the selected layer."""
+
+
+@dataclass(frozen=True)
+class Revision:
+    """A page's revision number and Unicode wiki source."""
+
+    number: int
+    text: str
+
+
+@dataclass(frozen=True)
+class AuthenticatedActor:
+    """An identity asserted by trusted embedding code for the configured wiki.
+
+    Pass the account ID and actual authentication method after authenticating
+    the user. Treat neither field as input that a remote caller can choose.
+    Use None for anonymous access.
+    """
+
+    account_id: str
+    auth_method: str
+
+
+class Wiki:
+    """A wiki with an injected revision store and read policy.
+
+    The store's read_revision(name, number) returns a Revision or None.
+    The policy receives (actor, page_name) and protects all revisions of the
+    page, including requests for explicitly numbered historical revisions.
+    """
+
+    def __init__(self, store, *, may_read):
+        self._store = store
+        self._may_read = may_read
+
+    @classmethod
+    def from_filesystem(cls, cfg):
+        """Open a configured Moin wiki using its legacy storage and policy."""
+        from MoinMoin.wiki_filesystem import FilesystemStore
+
+        store = FilesystemStore(cfg)
+        return cls(store, may_read=store.may_read)
+
+    def read_revision(self, page_name, number=None, *, actor):
+        """Return a permitted revision, with None selecting the current one."""
+        if not isinstance(page_name, str) or not page_name:
+            raise ValueError("expected a nonempty wiki page name")
+        if number is not None and (type(number) is not int or number < 1):
+            raise ValueError("expected a positive revision number or None")
+        if not self._may_read(actor, page_name):
+            raise ReadDenied(page_name)
+        revision = self._store.read_revision(page_name, number)
+        if revision is None:
+            raise RevisionNotFound(page_name, number)
+        return revision

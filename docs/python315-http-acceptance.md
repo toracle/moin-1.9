@@ -14,9 +14,24 @@ The runner archives upstream `8c6341e92bce1049214cd3abfdd0f29351480176`. The pin
 
 The runner compares status, redirect location, media headers, selected HTML markers, exact raw and attachment bytes, XML-RPC values and faults, and SHA-256 manifests of current pointers, revision data, and attachments. Normalization removes the ephemeral origin from local redirects and search URLs, compares uncompressed binary differences, and omits timestamps from newly produced recent-change summaries. Dates read from the shared seed are compared exactly. Both engines must meet the assertions. The per-engine JSON inventories and results stay in the output directory.
 
-On Python 3.15.2 and the pinned Python 2.7.18 baseline, 109 normal cases, two RPC-disabled cases, and two local-mail cases passed. All seven legacy reopen assertions passed.
+On Python 3.15.2 and the pinned Python 2.7.18 baseline, 109 normal cases, 26 raw-revision cases, two RPC-disabled cases, and two local-mail cases passed. All seven legacy reopen assertions passed. The runner also verifies a direct Python read from the clean-installed wheel on a separate copy of the legacy seed.
 
 After the installed run, the original WSGI engine reopens the port's browser edit, attachment upload, reverted and deleted pages, merged text, and sync tag, and reads the original Unicode revision. The reopen process uses a fresh derived-cache directory. The separate [migration round trip](port-fixtures/run.sh) also checks both runtime directions, including the legacy engine reopening a newly written XML-RPC2 revision.
+
+## Direct Python revision reads
+
+An embedding application supplies its existing initialized Moin configuration and authenticates identities at its own boundary. Use `None` for anonymous access. Use the account ID and authentication method verified by the application for authenticated access.
+
+```python
+from MoinMoin.wiki import AuthenticatedActor, Wiki
+
+wiki = Wiki.from_filesystem(cfg)
+actor = AuthenticatedActor(account_id, verified_auth_method)
+current = wiki.read_revision("한글문서", actor=actor)
+first = wiki.read_revision("한글문서", 1, actor=actor)
+```
+
+A `Revision` carries `number` and `text`. The API raises `ReadDenied` when the applicable policy denies access and `RevisionNotFound` when a permitted lookup finds no revision. The default file adapter reuses Moin's page, account and ACL implementations. Custom policy and group plugins using HTTP-specific context features are outside the verified headless profile. Embedders can supply a store and authorization policy using `Wiki(store, may_read=policy)`.
 
 ## Routes and discovery
 
@@ -26,7 +41,7 @@ After the installed run, the original WSGI engine reopens the port's browser edi
 | Configured `/action/<name>/<page>?action=<name>` | Raw content through the configured prefix. Action selection still comes from the request arguments |
 | Query/form dispatch and unknown actions | Normal reads, real submitted forms, and unknown action message |
 | `/moin_static1911/*`, `/favicon.ico`, `/robots.txt` | HTTP assets with representative PNG, icon and robots response. Other assets and custom static mappings are untested |
-| `/?action=xmlrpc2` and `/?action=xmlrpc` | XML-RPC2 API cases below, XML-RPC1 version probe, and disablement of both routes. XML-RPC1 payload compatibility beyond the version probe is untested |
+| `/?action=xmlrpc2` and `/?action=xmlrpc` | XML-RPC2 API cases below, XML-RPC1 version and binary revision probes, and disablement of both routes |
 | Dynamic wiki and shared action/XML-RPC plugins | One synthetic wiki-local plugin of each kind is discovered and invoked. Shared plugin directories, third-party plugins and name collisions are untested |
 | Configuration and middleware | Single-wiki synthetic config, bundled static middleware, and default auth. Farm selection, proxy rewriting, non-root WSGI mounts, host/crawler policies and surge controls remain untested |
 | Alternate launchers | CGI, FastCGI, SCGI, AJP, and production mod_wsgi hosting remain untested. Coverage uses the shipped WSGI script with a loopback WSGI server |

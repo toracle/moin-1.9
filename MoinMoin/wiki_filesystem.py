@@ -1,0 +1,88 @@
+"""Filesystem adapter for Moin 1.9 page revisions and their ACLs."""
+
+from functools import cached_property
+from io import StringIO
+import re
+
+from MoinMoin import i18n, user
+from MoinMoin.Page import Page, RootPage
+from MoinMoin.util.clock import Clock
+from MoinMoin.wiki import AuthenticatedActor, ReadDenied, Revision
+
+
+class FilesystemStore:
+    def __init__(self, cfg):
+        self.cfg = cfg
+
+    def may_read(self, actor, page_name):
+        return _FilesystemContext(self.cfg, actor).user.may.read(page_name)
+
+    def read_revision(self, page_name, number):
+        context = _FilesystemContext(self.cfg)
+        page = Page(context, page_name)
+        _, number, exists = page.get_rev(rev=number or 0)
+        if not exists:
+            return None
+        page.rev = number
+        return Revision(number, page.get_raw_body())
+
+
+class _FilesystemContext:
+    """The non-HTTP inputs used by Page, User and the wiki group formatter."""
+
+    page = None
+
+    def __init__(self, cfg, actor=None):
+        self.cfg = cfg
+        self.actor = actor
+        self.rootpage = RootPage(self)
+        self.clock = Clock()
+        self.lang = cfg.language_default or 'en'
+        self.pragma = {}
+        self.form = {}
+        self.values = {}
+
+    @cached_property
+    def user(self):
+        if i18n.wikiLanguages() is None:
+            i18n.i18n_init(self)
+        if self.actor is None:
+            return user.User(self, auth_method='request:invalid')
+        if not isinstance(self.actor, AuthenticatedActor):
+            raise TypeError("filesystem actor must be an AuthenticatedActor or None")
+        account_id = self.actor.account_id
+        if not isinstance(account_id, str) or not re.fullmatch(r'\d+\.\d+(\.\d+)?', account_id):
+            raise ReadDenied("invalid account ID for actor")
+        account = user.User(self, id=account_id, auth_method=self.actor.auth_method)
+        if not account.valid:
+            raise ReadDenied("no active account for actor")
+        return account
+
+    @cached_property
+    def groups(self):
+        return self.cfg.groups(self)
+
+    def setPragma(self, key, value):
+        self.pragma[key.lower()] = value
+
+    def getPragma(self, key, defval=None):
+        return self.pragma.get(key.lower(), defval)
+
+    def getText(self, text, **kwargs):
+        return i18n.getText(text, self, self.lang, **kwargs)
+
+    def setContentLanguage(self, lang):
+        self.current_lang = self.content_lang = lang
+
+    def redirectedOutput(self, function, *args, **kwargs):
+        with StringIO() as output:
+            previous = getattr(self, 'write', None)
+            self.write = output.write
+            try:
+                function(*args, **kwargs)
+                return output.getvalue()
+            finally:
+                if previous is None:
+                    del self.write
+                else:
+                    self.write = previous

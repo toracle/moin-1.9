@@ -70,3 +70,4 @@ Michael Feathers의 변경 지점·테스트 지점·의존성 분리 절차와 
 ## 실행 기록
 
 - **A0 완료.** Python 2.7 원본과 깨끗한 Python 3.15 wheel에서 원문 특성화 26건과 기존 HTTP 113건, Python 2.7 재열기 7건이 모두 통과했다. 로컬 현재 리비전이 존재하면 과거 리비전도 로컬 레이어에서 찾는다. 로컬 현재 리비전이 삭제된 경우 존재하는 underlay로 대체한다. 과거에 공개된 본문도 현재 ACL이 거부하면 읽을 수 없다. 두 런타임 모두 `raw`의 HTTP 응답에 `Last-Modified`가 없었다. 새 기대 결과를 관찰값에 맞췄으며 HTTP 동작은 그대로다. [테스트 실행 방법](python315-http-acceptance.md#reproduce)
+- **A1 완료.** 설치한 wheel에서 Python 2.7이 만든 위키를 읽었다. 현재·과거 한글 원문, 기본 페이지 그룹, 읽기 권한 변경, 로컬·underlay 및 삭제 리비전을 검증했다. 새 API는 추가 전 설치본에서 import에 실패했고, 추가 후 WSGI 모듈 없이 통과했다. 영속 파일이 유지됐고 HTTP 비교 139건과 레거시 재열기 7건도 통과했다. HTTP 요청 필드에 의존하는 사용자 정책과 플러그인은 headless 지원 범위가 확인되지 않았다. [Python 사용 예](python315-http-acceptance.md#direct-python-revision-reads)
