@@ -2,7 +2,13 @@
 set -euo pipefail
 
 legacy_source=$(realpath "${1:?Pass a pristine 8c6341e upstream archive directory}")
-python315=$(realpath "${2:?Pass the Python 3.15 interpreter}")
+# Keep the virtual environment's interpreter symlink intact.
+python315=$(realpath -s "${2:?Pass the Python 3.15 interpreter}")
+mode=${3:-source}
+if [[ $# -gt 3 || ( $mode != source && $mode != installed ) ]]; then
+    echo 'Usage: run.sh LEGACY_SOURCE PYTHON315 [source|installed]' >&2
+    exit 2
+fi
 root=$(cd "$(dirname "$0")/../.." && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
@@ -11,7 +17,11 @@ legacy() {
     docker run --rm -i --network none --read-only --tmpfs /tmp         -e PYTHONPATH=/source -v "$legacy_source:/source:ro"         -v "$root/docs/port-fixtures:/test:ro" "$image" sh -ec "$1"
 }
 port() {
-    PYTHONPATH="$root" "$python315" -B "$root/docs/port-fixtures/xmlrpc_roundtrip.py" "$@"
+    if [[ $mode == installed ]]; then
+        "$python315" -I -B "$root/docs/port-fixtures/xmlrpc_roundtrip.py" "$@" installed
+    else
+        PYTHONPATH="$root" "$python315" -B "$root/docs/port-fixtures/xmlrpc_roundtrip.py" "$@"
+    fi
 }
 manifest() {
     (cd "$1/pages"; find . -type f \( -path '*/revisions/*' -o -path '*/attachments/*' -o -name current \)         -print0 | sort -z | xargs -0 sha256sum)

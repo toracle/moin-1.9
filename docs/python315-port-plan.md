@@ -69,3 +69,51 @@ bash docs/port-fixtures/run.sh /absolute/path/to/pristine-upstream /absolute/pat
 3.15.2에서 `python setup.py --version`은 표준 라이브러리에서 제거된
 `distutils` import에서 실패한다. 설치 도구 전환과 설치된 경로에서 동일한
 검증을 수행해야 배포 가능한 패키지로 판단할 수 있다.
+
+## 2026-12-08 설치 검증
+
+- Python 3.15.2에서 setuptools 84.2.1의 격리 빌드로 소스 배포본을
+  만들고, 그 배포본으로 만든 `moin-1.9.11-py3-none-any.whl`을 새 가상
+  환경에 설치했다. `pip check`, `moin --version`,
+  `moin server standalone --help`가 통과했다.
+- 휠에 `share/moin/server/moin.wsgi`, 예제 설정과 데이터, `underlay.tar`,
+  정적 파일, 번역 카탈로그를 포함했다. `moin` 명령은 설치 시 생성되는
+  콘솔 진입점을 사용한다.
+- 설치 검증은 `python -I`로 설치된 `moin.wsgi`와 `site-packages`의
+  코드를 불러온다. 합성 설정으로 실제 루프백 HTTP 요청을 보냈다.
+  새 캐시에서 한국어 UI와 PNG 리소스를 불러왔고, 브라우저 편집 폼으로
+  그룹 페이지를 저장했다. 번역 도구로 함께 배포하는 PO 카탈로그 43개를
+  Python 3.15에서 변환해 읽었다.
+- 설치본의 HTTP XML-RPC2에서 한글 페이지와 이전 리비전, 바이너리 첨부,
+  사용자 인증, 그룹 ACL, 익명과 인증된 외부인의 접근 거부를 확인했다.
+  읽기 전후 리비전·첨부·`current` 해시가 같았고, 설치본이 저장한 세 번째
+  리비전을 기존 Python 2.7.18 엔진에서 다시 열었다.
+
+깨끗한 체크아웃에서의 재현 명령이다. `python3.15`는 검증에 사용할
+3.15 인터프리터의 절대 경로로 바꿔도 된다. Fixture에는 Docker가 필요하다.
+
+```sh
+scratch=$(mktemp -d)
+mkdir "$scratch/upstream"
+git archive 8c6341e92bce1049214cd3abfdd0f29351480176 |
+  tar -xf - -C "$scratch/upstream"
+
+python3.15 -m venv "$scratch/build"
+"$scratch/build/bin/python" -m pip install build
+"$scratch/build/bin/python" -m build --outdir "$scratch/dist"
+
+python3.15 -m venv "$scratch/installed"
+"$scratch/installed/bin/python" -m pip install --no-index "$scratch"/dist/*.whl
+"$scratch/installed/bin/python" -m pip check
+"$scratch/installed/bin/moin" --version
+"$scratch/installed/bin/moin" server standalone --help
+
+bash docs/port-fixtures/run.sh "$scratch/upstream" "$scratch/installed/bin/python" installed
+```
+
+운영 배포 검증에는 실제 1.9 버전과 farm/WSGI 설정, 리버스 프록시 및
+마운트 경로, 배포 중인 underlay와 플러그인이 남아 있다. 합성 데이터의
+번역 캐시 재생성을 확인했다. 장기간 사용한 렌더·세션 캐시의 재사용과
+외부 인증 연동, 이 fixture에 포함되지 않은 XML-RPC 메서드 및 CLI
+하위 명령은 각각 검증이 필요하다. 이번 실행에는 운영 위키와 운영 데이터
+접근이 없었다.

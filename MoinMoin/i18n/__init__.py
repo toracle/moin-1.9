@@ -26,7 +26,7 @@
 """
 
 import os, gettext, glob
-from io import StringIO
+from io import BytesIO, StringIO
 
 from MoinMoin import log
 logging = log.getLogger(__name__)
@@ -81,15 +81,10 @@ def i18n_init(request):
             for lang_file in glob.glob(po_filename(request, language='*', domain='MoinMoin')): # XXX only MoinMoin domain for now
                 language, domain, ext = os.path.basename(lang_file).split('.')
                 t = Translation(language, domain)
-                f = file(lang_file)
-                t.load_po(f)
-                f.close()
+                with open(lang_file, encoding='utf-8') as f:
+                    t.load_po(f)
                 logging.debug("loading translation %r" % language)
-                encoding = 'utf-8'
-                _languages[language] = {}
-                for key, value in list(t.info.items()):
-                    #logging.debug("meta key %s value %r" % (key, value))
-                    _languages[language][key] = value.decode(encoding)
+                _languages[language] = t.info
                 for pagename in strings.all_pages:
                     try:
                         pagename_translated = t.translation._catalog[pagename]
@@ -125,14 +120,11 @@ def bot_translations(request):
     """
     translations = {}
     po_dir = os.path.join('i18n', 'jabberbot')
-    encoding = 'utf-8'
-
     for lang_file in glob.glob(po_filename(request, i18n_dir=po_dir, language='*', domain='JabberBot')):
         language, domain, ext = os.path.basename(lang_file).split('.')
         t = Translation(language, domain)
-        f = file(lang_file)
-        t.load_po(f)
-        f.close()
+        with open(lang_file, encoding='utf-8') as f:
+            t.load_po(f)
         t.loadLanguage(request, trans_dir=po_dir)
         translations[language] = {}
 
@@ -157,11 +149,9 @@ class Translation(object):
         """ load the po file """
         from MoinMoin.i18n.msgfmt import MsgFmt
         mf = MsgFmt()
-        mf.read_po(f.readlines())
-        mo_data = mf.generate_mo()
-        f = StringIO(mo_data)
-        self.load_mo(f)
-        f.close()
+        mf.read_po(f)
+        with BytesIO(mf.generate_mo()) as catalog:
+            self.load_mo(catalog)
 
     def load_mo(self, f):
         """ load the mo file, setup some attributes from metadata """
@@ -236,9 +226,8 @@ class Translation(object):
 
         if needsupdate:
             logging.debug("langfilename %s needs update" % langfilename)
-            f = file(langfilename)
-            self.load_po(f)
-            f.close()
+            with open(langfilename, encoding='utf-8') as f:
+                self.load_po(f)
             trans = self.translation
             unformatted = trans._catalog
             self.has_wikimarkup = self.info.get('x-haswikimarkup', 'False') == 'True'

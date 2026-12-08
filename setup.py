@@ -7,197 +7,40 @@
     @license: GNU GPL, see COPYING for details.
 """
 
-import os, sys, glob
+import os
+from runpy import run_path
 
-import distutils
-from distutils.core import setup
-from distutils.command.build_scripts import build_scripts
+from setuptools import setup
 
-from MoinMoin.version import release, revision
+release = run_path("MoinMoin/version.py")["release"]
 
-
-#############################################################################
-### Helpers
-#############################################################################
 
 def isbad(name):
-    """ Whether name should not be installed """
-    return (name.startswith('.') or
-            name.startswith('#') or
-            name.endswith('.pickle') or
-            name == 'CVS')
+    """Return whether a wiki file or directory should be skipped."""
+    return name.startswith(('.', '#')) or name.endswith('.pickle') or name == 'CVS'
 
-def isgood(name):
-    """ Whether name should be installed """
-    return not isbad(name)
 
-def makeDataFiles(prefix, dir):
-    """ Create distutils data_files structure from dir
-
-    distutil will copy all file rooted under dir into prefix, excluding
-    dir itself, just like 'ditto src dst' works, and unlike 'cp -r src
-    dst, which copy src into dst'.
-
-    Typical usage:
-        # install the contents of 'wiki' under sys.prefix+'share/moin'
-        data_files = makeDataFiles('share/moin', 'wiki')
-
-    For this directory structure:
-        root
-            file1
-            file2
-            dir
-                file
-                subdir
-                    file
-
-    makeDataFiles('prefix', 'root')  will create this distutil data_files structure:
-        [('prefix', ['file1', 'file2']),
-         ('prefix/dir', ['file']),
-         ('prefix/dir/subdir', ['file'])]
-
-    """
-    # Strip 'dir/' from of path before joining with prefix
-    dir = dir.rstrip('/')
-    strip = len(dir) + 1
+def make_data_files(prefix, source):
+    """Install the wiki tree below the installation prefix."""
     found = []
-    os.path.walk(dir, visit, (prefix, strip, found))
+    for directory, subdirs, filenames in os.walk(source):
+        subdirs[:] = sorted(name for name in subdirs if not isbad(name))
+        files = [os.path.join(directory, name) for name in sorted(filenames)
+                 if not isbad(name)]
+        if files:
+            relative_dir = os.path.relpath(directory, source)
+            destination = prefix if relative_dir == '.' else os.path.join(prefix, relative_dir)
+            found.append((destination, files))
     return found
 
-def visit(xxx_todo_changeme1, dirname, names):
-    """ Visit directory, create distutil tuple
 
-    Add distutil tuple for each directory using this format:
-        (destination, [dirname/file1, dirname/file2, ...])
-
-    distutil will copy later file1, file2, ... info destination.
-    """
-    (prefix, strip, found) = xxx_todo_changeme1
-    files = []
-    # Iterate over a copy of names, modify names
-    for name in names[:]:
-        path = os.path.join(dirname, name)
-        # Ignore directories -  we will visit later
-        if os.path.isdir(path):
-            # Remove directories we don't want to visit later
-            if isbad(name):
-                names.remove(name)
-            continue
-        elif isgood(name):
-            files.append(path)
-    destination = os.path.join(prefix, dirname[strip:])
-    found.append((destination, files))
-
-def make_filelist(dir, strip_prefix=''):
-    """ package_data is pretty stupid: if the globs that can be given there
-        match a directory, then setup.py install will fall over that later,
-        because it expects only files.
-        Use make_filelist(dir, strip) to create a list of all FILES below dir,
-        stripping off the strip_prefix at the left side.
-    """
-    found = []
-    def _visit(xxx_todo_changeme, dirname, names):
-        (found, strip) = xxx_todo_changeme
-        files = []
-        for name in names:
-            path = os.path.join(dirname, name)
-            if os.path.isfile(path):
-                if path.startswith(strip):
-                    path = path[len(strip):]
-                files.append(path)
-        found.extend(files)
-
-    os.path.walk(dir, _visit, (found, strip_prefix))
-    return found
-
-#############################################################################
-### Build script files
-#############################################################################
-
-class build_scripts_create(build_scripts):
-    """ Overload the build_scripts command and create the scripts
-        from scratch, depending on the target platform.
-
-        You have to define the name of your package in an inherited
-        class (due to the delayed instantiation of command classes
-        in distutils, this cannot be passed to __init__).
-
-        The scripts are created in an uniform scheme: they start the
-        run() function in the module
-
-            <packagename>.script.<mangled_scriptname>
-
-        The mangling of script names replaces '-' and '/' characters
-        with '-' and '.', so that they are valid module paths.
-    """
-    package_name = None
-
-    def copy_scripts(self):
-        """ Create each script listed in 'self.scripts'
-        """
-        if not self.package_name:
-            raise Exception("You have to inherit build_scripts_create and"
-                " provide a package name")
-
-        self.mkpath(self.build_dir)
-        for script in self.scripts:
-            outfile = os.path.join(self.build_dir, os.path.basename(script))
-
-            #if not self.force and not newer(script, outfile):
-            #    self.announce("not copying %s (up-to-date)" % script)
-            #    continue
-
-            if self.dry_run:
-                self.announce("would create %s" % outfile)
-                continue
-
-            module = os.path.splitext(os.path.basename(script))[0]
-            module = module.replace('-', '_').replace('/', '.')
-            script_vars = {
-                'python': os.path.normpath(sys.executable),
-                'package': self.package_name,
-                'module': module,
-                'package_location': '/usr/lib/python/site-packages', # FIXME: we need to know the correct path
-            }
-
-            self.announce("creating %s" % outfile)
-            file = open(outfile, 'w')
-
-            try:
-                if sys.platform == "win32":
-                    file.write('@echo off\n'
-                        'if NOT "%%_4ver%%" == "" %(python)s -c "from %(package)s.script.%(module)s import run; run()" %%$\n'
-                        'if     "%%_4ver%%" == "" %(python)s -c "from %(package)s.script.%(module)s import run; run()" %%*\n'
-                        % script_vars)
-                else:
-                    file.write("#! %(python)s\n"
-                        "#Fix and uncomment those 2 lines if your moin command doesn't find the MoinMoin package:\n"
-                        "#import sys\n"
-                        "#sys.path.insert(0, '%(package_location)s')\n"
-                        "from %(package)s.script.%(module)s import run\n"
-                        "run()\n"
-                        % script_vars)
-            finally:
-                file.close()
-                os.chmod(outfile, 0o755)
-
-
-class build_scripts_moin(build_scripts_create):
-    package_name = 'MoinMoin'
-
-
-def scriptname(path):
-    """ Helper for building a list of script names from a list of
-        module files.
-    """
-    script = os.path.splitext(os.path.basename(path))[0]
-    script = script.replace('_', '-')
-    if sys.platform == "win32":
-        script = script + ".bat"
-    return script
-
-# build list of scripts from their implementation modules
-moin_scripts = [scriptname(fn) for fn in glob.glob('MoinMoin/script/[!_]*.py')]
+def make_filelist(package, directory):
+    """List package data files relative to their containing package."""
+    return sorted(
+        os.path.relpath(os.path.join(root, filename), package)
+        for root, _, filenames in os.walk(os.path.join(package, directory))
+        for filename in filenames
+    )
 
 
 #############################################################################
@@ -210,7 +53,6 @@ setup_args = {
     'description': "MoinMoin %s is an easy to use, full-featured and extensible wiki software package" % (release, ),
     'author': "Juergen Hermann et al.",
     'author_email': "moin-user@python.org",
-    # maintainer(_email) not active because distutils/register can't handle author and maintainer at once
     'download_url': 'https://static.moinmo.in/files/moin-%s.tar.gz' % (release, ),
     'url': "https://moinmo.in/",
     'license': "GNU GPL",
@@ -238,8 +80,8 @@ Operating System :: Unix
 Operating System :: MacOS :: MacOS X
 Operating System :: Microsoft :: Windows
 Programming Language :: Python
-Programming Language :: Python :: 2
-Programming Language :: Python :: 2.7
+Programming Language :: Python :: 3
+Programming Language :: Python :: 3.15
 Topic :: Internet :: WWW/HTTP :: Dynamic Content
 Topic :: Internet :: WWW/HTTP :: WSGI
 Topic :: Internet :: WWW/HTTP :: WSGI :: Application
@@ -289,6 +131,9 @@ Topic :: Text Processing :: Markup""".splitlines(),
         'MoinMoin.support.flup.server',
         'MoinMoin.support.passlib',
         'MoinMoin.support.passlib._setup',
+        'MoinMoin.support.passlib.crypto',
+        'MoinMoin.support.passlib.crypto._blowfish',
+        'MoinMoin.support.passlib.crypto.scrypt',
         'MoinMoin.support.passlib.ext',
         'MoinMoin.support.passlib.ext.django',
         'MoinMoin.support.passlib.handlers',
@@ -329,44 +174,19 @@ Topic :: Text Processing :: Markup""".splitlines(),
                                        'tools/*',
                                        'jabberbot/*',
                                       ],
-                     'MoinMoin.web.static': make_filelist('MoinMoin/web/static/htdocs',
-                                                          strip_prefix='MoinMoin/web/static/'),
+                     'MoinMoin.support.passlib': ['_data/wordsets/*.txt'],
+                     'MoinMoin.support.werkzeug.debug': ['shared/*'],
+                     'MoinMoin.web.static': make_filelist('MoinMoin/web/static', 'htdocs'),
                     },
 
-    # Override certain command classes with our own ones
-    'cmdclass': {
-        'build_scripts': build_scripts_moin,
-    },
+    'entry_points': {'console_scripts': ['moin = MoinMoin.script.moin:run']},
+    'keywords': "wiki web",
+    'platforms': ["any"],
 
-    'scripts': moin_scripts,
-
-    # This copies the contents of wiki dir under sys.prefix/share/moin
-    # Do not put files that should not be installed in the wiki dir, or
-    # clean the dir before you make the distribution tarball.
-    'data_files': makeDataFiles('share/moin', 'wiki')
+    # Copy the wiki tree under the installation prefix's share/moin directory.
+    'data_files': make_data_files('share/moin', 'wiki'),
 }
-
-if hasattr(distutils.dist.DistributionMetadata, 'get_keywords'):
-    setup_args['keywords'] = "wiki web"
-
-if hasattr(distutils.dist.DistributionMetadata, 'get_platforms'):
-    setup_args['platforms'] = "any"
 
 
 if __name__ == '__main__':
-    try:
-        setup(**setup_args)
-    except distutils.errors.DistutilsPlatformError as ex:
-        print()
-        print(str(ex))
-
-        print("""
-POSSIBLE CAUSE
-
-"distutils" often needs developer support installed to work
-correctly, which is usually located in a separate package
-called "python%d.%d-dev(el)".
-
-Please contact the system administrator to have it installed.
-""" % sys.version_info[:2])
-        sys.exit(1)
+    setup(**setup_args)

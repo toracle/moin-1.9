@@ -27,7 +27,8 @@ refactored / fixed by Thomas Waldmann <tw AT waldmann-edv DOT de>.
 """
 
 import sys, os
-import getopt, struct, array
+import getopt, struct
+from ast import literal_eval
 
 __version__ = "1.3"
 
@@ -93,7 +94,7 @@ class MsgFmt(object):
             if not line:
                 continue
             # XXX: Does this always follow Python escape semantics?
-            line = eval(line)
+            line = literal_eval(line)
             if section == ID:
                 msgid += line
             elif section == STR:
@@ -106,23 +107,22 @@ class MsgFmt(object):
 
     def generate_mo(self):
         """Return the generated output."""
-        keys = list(self.messages.keys())
-        # the keys are sorted in the .mo file
-        keys.sort()
+        # GNU catalog lengths and offsets count encoded bytes.
+        messages = sorted((key.encode('utf-8'), value.encode('utf-8'))
+                          for key, value in self.messages.items())
         offsets = []
-        ids = ''
-        strs = ''
-        for id in keys:
-            # For each string, we need size and file offset.  Each string is NUL
-            # terminated; the NUL does not count into the size.
-            offsets.append((len(ids), len(id), len(strs), len(self.messages[id])))
-            ids += id + '\0'
-            strs += self.messages[id] + '\0'
+        ids = bytearray()
+        strs = bytearray()
+        for key, value in messages:
+            # Each string ends in a NUL that does not count towards its size.
+            offsets.append((len(ids), len(key), len(strs), len(value)))
+            ids.extend(key + b'\0')
+            strs.extend(value + b'\0')
         output = []
         # The header is 7 32-bit unsigned integers.  We don't use hash tables, so
         # the keys start right after the index tables.
         # translated string.
-        keystart = 7*4 + 16*len(keys)
+        keystart = 7*4 + 16*len(messages)
         # and the values start after the keys
         valuestart = keystart + len(ids)
         koffsets = []
@@ -133,24 +133,25 @@ class MsgFmt(object):
             koffsets += [l1, o1 + keystart]
             voffsets += [l2, o2 + valuestart]
         offsets = koffsets + voffsets
-        output.append(struct.pack("Iiiiiii",
+        output.append(struct.pack("<7I",
                              0x950412de,       # Magic
                              0,                 # Version
-                             len(keys),         # # of entries
+                             len(messages),         # # of entries
                              7*4,               # start of key index
-                             7*4 + len(keys)*8, # start of value index
+                             7*4 + len(messages)*8, # start of value index
                              0, 0))             # size and offset of hash table
-        output.append(array.array("i", offsets).tostring())
+        output.append(struct.pack("<%dI" % len(offsets), *offsets))
         output.append(ids)
         output.append(strs)
-        return ''.join(output)
+        return b''.join(output)
 
 
 def make(filename, outfile):
     mf = MsgFmt()
     infile, outfile = mf.make_filenames(filename, outfile)
     try:
-        lines = file(infile).readlines()
+        with open(infile, encoding='utf-8') as source:
+            lines = source.readlines()
     except IOError as msg:
         print(msg, file=sys.stderr)
         sys.exit(1)

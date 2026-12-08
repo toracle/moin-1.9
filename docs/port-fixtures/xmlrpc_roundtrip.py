@@ -33,7 +33,7 @@ SECOND = HEADER + u"두 번째 리비전\n"
 THIRD = HEADER + u"포팅본 리비전\n"
 
 
-def run(mode, directory):
+def run(mode, directory, installed=False):
     if mode == "seed":
         source = os.path.join(os.path.dirname(wsgiapp.__file__), "..", "wiki", "data")
         shutil.copytree(source, directory)
@@ -48,8 +48,25 @@ def run(mode, directory):
         xmlrpc_overwrite_user = True
         cookie_name = "portfixture"
 
+    if installed and mode == "browser":
+        Config.cache_dir = os.path.join(directory, "cache", "portfixture-cold")
+
     sys.modules["MoinMoin._tests.wikiconfig"] = sys.modules[__name__]
-    app = wsgiapp.Application(Config)
+    if installed:
+        import runpy
+        import sysconfig
+        from pathlib import Path
+        from types import ModuleType
+
+        assert Path(wsgiapp.__file__).resolve().is_relative_to(sysconfig.get_path("purelib"))
+        fixture_config = ModuleType("wikiconfig")
+        fixture_config.__file__ = __file__
+        fixture_config.Config = Config
+        sys.modules["wikiconfig"] = fixture_config
+        driver = Path(sysconfig.get_path("data")) / "share/moin/server/moin.wsgi"
+        app = runpy.run_path(str(driver))["application"]
+    else:
+        app = wsgiapp.Application(Config)
     if mode == "seed":
         context = wsgiapp.init(app.Request(create_environ()))
         account = user.User(context, name=EDITOR, password=PASSWORD)
@@ -67,12 +84,27 @@ def run(mode, directory):
     try:
         base_url = "http://127.0.0.1:%d" % server.server_port
         if mode == "browser":
-            response = urlopen(base_url + "/" + GROUP, timeout=5)
+            page_url = base_url + "/" + GROUP
+            headers = {"Accept-Language": "ko"} if installed else {}
+            response = urlopen(Request(page_url, headers=headers), timeout=5)
             try:
                 assert response.getcode() == 200
-                assert b"FixtureMember" in response.read()
+                page = response.read()
+                assert b"FixtureMember" in page
+                if installed:
+                    assert u"찾기".encode("utf-8") in page
             finally:
                 response.close()
+            if installed:
+                from MoinMoin.config import url_prefix_static
+
+                response = urlopen(base_url + url_prefix_static + "/common/moinmoin.png", timeout=5)
+                try:
+                    assert response.getcode() == 200
+                    assert response.read(8) == b"\x89PNG\r\n\x1a\n"
+                finally:
+                    response.close()
+                print("Installed WSGI static asset passed")
             print("HTTP browser page view passed")
             return
         rpc = ServerProxy(base_url + "/?action=xmlrpc2")
@@ -152,7 +184,10 @@ def run(mode, directory):
 
 
 if __name__ == "__main__":
-    mode, directory = sys.argv[1:]
+    mode, directory = sys.argv[1:3]
+    flags = sys.argv[3:]
     if mode not in ("seed", "read", "write", "reopen", "browser", "editor") or not os.path.isabs(directory):
         raise SystemExit("expected seed|read|write|reopen|browser|editor and an absolute disposable data directory")
-    run(mode, directory)
+    if flags and (flags != ["installed"] or mode in ("seed", "reopen")):
+        raise SystemExit("installed is only valid for the port modes")
+    run(mode, directory, installed=bool(flags))

@@ -1,4 +1,4 @@
-# MoinMoin - Distutils distribution files
+# MoinMoin distribution files
 #
 # Copyright (c) 2001, 2002 by Juergen Hermann <jh@web.de>
 # All rights reserved, see COPYING for details.
@@ -34,8 +34,3 @@ global-exclude *.pyc
 global-exclude *.pyo
 global-exclude */CVS/*
 global-exclude */.cvsignore
-
-# we distribute a uncompressed version, no need for that:
-global-exclude underlay.tar
-global-exclude README.underlay
-
