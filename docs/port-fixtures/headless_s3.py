@@ -13,6 +13,10 @@ from botocore.exceptions import ClientError, ConnectionClosedError, EndpointConn
 
 from MoinMoin import wiki, wiki_bootstrap, wiki_s3
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from headless_policy import READER, seed_protected_page, verify_protected_reads  # noqa: E402
+sys.path.pop(0)
+
 
 BUCKET = "moin-revision-fixture"
 PAGE = "문서/Revision test"
@@ -106,6 +110,18 @@ def revisions(endpoint):
     assert reopened.read_revision(PAGE, actor=EDITOR) == wiki.Revision(2, "두 번째\n")
     expect(wiki.RevisionNotFound, reopened.read_revision, PAGE, 3, actor=EDITOR)
     assert owner.read_revision(PAGE, None) == wiki.Revision(2, "두 번째\n")
+
+
+def protected_reads(endpoint):
+    prefix = "protected"
+    seed_protected_page(wiki_s3.S3Store(
+        BUCKET, prefix=prefix, client=client_at(endpoint), may_update=lambda actor, *_: actor == READER,
+    ))
+    verify_protected_reads(
+        wiki_s3.S3Store(BUCKET, prefix=prefix, client=client_at(endpoint)),
+        wiki_s3.S3Store(BUCKET + "-absent", prefix=prefix, client=client_at(endpoint)),
+        OSError,
+    )
 
 
 def race(endpoint):
@@ -235,9 +251,10 @@ if __name__ == "__main__":
     wait_until_ready(client)
     client.create_bucket(Bucket=BUCKET)
     revisions(endpoint)
+    protected_reads(endpoint)
     race(endpoint)
     failed_publication(endpoint)
     lost_ack(endpoint)
     retry_and_reconcile(endpoint)
     history_read_cost(endpoint)
-    print("Installed S3 adapter passed revision, policy, CAS race, orphan, retry, and lost acknowledgement checks")
+    print("Installed S3 adapter passed revision, protected reads, CAS race, orphan, retry, and lost acknowledgement checks")
