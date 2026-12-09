@@ -10,6 +10,9 @@ From a checkout, use ``pip install .`` for the base package or
 ``pip install '.[s3]'`` to add the SDK for the optional headless S3 adapter.
 See the `port and migration checks <docs/python315-http-acceptance.md>`_ for
 development setup and verification commands.
+See `deployment compositions <docs/deployment-composition.md>`_ to choose
+between the classic filesystem setup, a headless WSGI app, and API Gateway
+with Lambda, and to see where S3 or a custom DynamoDB adapter fits.
 
 Documentation
 =============
