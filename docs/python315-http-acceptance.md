@@ -310,6 +310,9 @@ checks the edit form and submission through loopback HTTP.
 
 ### API Gateway HTTP API v2 and S3 sessions
 
+The [deployment guide](deployment-composition.md) compares storage and
+transport choices and shows how to wire this integration manually or with SAM.
+
 Compose the same application and add the Lambda transport at startup.
 The transport itself needs no AWS SDK. Install `moin[s3]` when using
 the S3 revision and session stores.
