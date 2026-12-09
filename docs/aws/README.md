@@ -28,6 +28,25 @@ before deploying one of them. Use a new stack for evaluating a different
 backend. Plan data migration, backups and a cutover separately for an
 existing wiki.
 
+## Deploy from AWS CloudShell
+
+Open **Bash** in the standard [AWS CloudShell](https://docs.aws.amazon.com/cloudshell/latest/userguide/getting-started.html)
+environment in the same Region as your Lambda ZIP. With a deployment role
+that can create the stack and its execution role, replace the example S3
+bucket and object key below, then paste this one line. It fetches the
+CloudFormation template from a pinned GitHub revision and uses the existing
+Lambda ZIP, including your sign-in policy. The command needs no repository
+checkout or local Python build.
+
+```bash
+(set -e; template=$(mktemp); trap 'rm -f -- "$template"' EXIT; curl -fsSL 'https://raw.githubusercontent.com/toracle/moin-1.9/5653a0295ecd0e8e7711955e9c0dbdfc2b696580/docs/aws/wiki.yaml' -o "$template"; aws cloudformation deploy --template-file "$template" --stack-name personal-wiki --capabilities CAPABILITY_IAM --no-fail-on-empty-changeset --parameter-overrides ArtifactBucket=my-private-artifacts ArtifactKey=moin-wiki/my-build.zip RevisionBackend=s3 SessionBackend=s3)
+```
+
+For another storage combination, change `RevisionBackend` and `SessionBackend`
+to the values in the table and point `ArtifactKey` at a ZIP built for that
+combination. Use a new object key when publishing changed code. If you still
+need to build and upload the ZIP, follow the checkout instructions below.
+
 ## Deploy from a checkout
 
 Use AWS CLI credentials for the intended account and Region, an existing
@@ -54,22 +73,14 @@ For an editable deployment, prefix the command with `WIKI_ENABLE_EDITS=true`
 and supply the update policy in your app. The default is read-only for page
 revisions, with sign-in and logout enabled.
 
-If you already have a ZIP uploaded, use the template directly. Substitute
-your own bucket and immutable key. Changing the code requires a new key.
-
-```sh
-aws cloudformation deploy --region ap-northeast-2 --stack-name personal-wiki \
-  --template-file docs/aws/wiki.yaml --capabilities CAPABILITY_IAM \
-  --parameter-overrides ArtifactBucket=my-private-artifacts \
-  ArtifactKey=moin-wiki/my-build.zip RevisionBackend=s3 SessionBackend=s3
-```
+## After deployment
 
 Inspect the resulting configuration and see the HTTPS entry point and data
-resource names in the stack outputs.
+resource names in the stack outputs. Use the same Region as the deployment.
 
 ```sh
-aws cloudformation describe-stacks --region ap-northeast-2 \
-  --stack-name personal-wiki --query 'Stacks[0].Outputs' --output table
+aws cloudformation describe-stacks --stack-name personal-wiki \
+  --query 'Stacks[0].Outputs' --output table
 ```
 
 `ContentBucket` is the new wiki bucket, separate from the artifact bucket.
