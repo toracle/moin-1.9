@@ -1,0 +1,226 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Moin headless wiki with HTTP API, Lambda, and selectable persistence.
+
+Parameters:
+  ArtifactBucket:
+    Type: String
+    MinLength: 3
+    Description: Existing private S3 bucket in the stack Region containing the Lambda ZIP.
+  ArtifactKey:
+    Type: String
+    MinLength: 1
+    Description: Immutable S3 key for the Lambda ZIP. Use a new key for changed code.
+  RevisionBackend:
+    Type: String
+    Default: s3
+    AllowedValues: [s3, dynamodb, dynamodb-s3]
+  SessionBackend:
+    Type: String
+    Default: s3
+    AllowedValues: [s3, dynamodb]
+  EnableEdits:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['false', 'true']
+
+Conditions:
+  S3Sessions: !Equals [!Ref SessionBackend, s3]
+  DynamoSessions: !Equals [!Ref SessionBackend, dynamodb]
+  DynamoRevisions: !Not [!Equals [!Ref RevisionBackend, s3]]
+  S3RevisionBodies: !Not [!Equals [!Ref RevisionBackend, dynamodb]]
+  Edits: !Equals [!Ref EnableEdits, 'true']
+  S3RevisionWrites: !And [!Condition S3RevisionBodies, !Condition Edits]
+  DynamoRevisionWrites: !And [!Condition DynamoRevisions, !Condition Edits]
+
+Resources:
+  WikiBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        RestrictPublicBuckets: true
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireSessions
+            Prefix: personal/wiki/moin-sessions-v1/
+            Status: Enabled
+            ExpirationInDays: 2
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 2
+
+  SessionTable:
+    Type: AWS::DynamoDB::Table
+    Condition: DynamoSessions
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: digest, AttributeType: S}
+      KeySchema:
+        - {AttributeName: digest, KeyType: HASH}
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+
+  RevisionTable:
+    Type: AWS::DynamoDB::Table
+    Condition: DynamoRevisions
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: page, AttributeType: S}
+        - {AttributeName: item, AttributeType: S}
+      KeySchema:
+        - {AttributeName: page, KeyType: HASH}
+        - {AttributeName: item, KeyType: RANGE}
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
+  WikiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: WikiStorage
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt WikiBucket.Arn
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub ${WikiBucket.Arn}/personal/wiki/moin-attachments-v1/*
+              - !If
+                - S3RevisionBodies
+                - Effect: Allow
+                  Action: s3:GetObject
+                  Resource: !Sub ${WikiBucket.Arn}/personal/wiki/moin-revisions-v1/*
+                - !Ref AWS::NoValue
+              - !If
+                - S3RevisionWrites
+                - Effect: Allow
+                  Action: s3:PutObject
+                  Resource: !Sub ${WikiBucket.Arn}/personal/wiki/moin-revisions-v1/*
+                - !Ref AWS::NoValue
+              - !If
+                - S3Sessions
+                - Effect: Allow
+                  Action: [s3:GetObject, s3:PutObject, s3:DeleteObject]
+                  Resource: !Sub ${WikiBucket.Arn}/personal/wiki/moin-sessions-v1/*
+                - !Ref AWS::NoValue
+              - !If
+                - DynamoSessions
+                - Effect: Allow
+                  Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:DeleteItem]
+                  Resource: !GetAtt SessionTable.Arn
+                - !Ref AWS::NoValue
+              - !If
+                - DynamoRevisions
+                - Effect: Allow
+                  Action: [dynamodb:GetItem, dynamodb:Query]
+                  Resource: !GetAtt RevisionTable.Arn
+                - !Ref AWS::NoValue
+              - !If
+                - DynamoRevisionWrites
+                - Effect: Allow
+                  Action: [dynamodb:ConditionCheckItem, dynamodb:PutItem, dynamodb:UpdateItem]
+                  Resource: !GetAtt RevisionTable.Arn
+                - !Ref AWS::NoValue
+
+  WikiApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Sub ${AWS::StackName}-http
+      ProtocolType: HTTP
+
+  WikiFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: python3.15
+      Architectures: [x86_64]
+      Handler: lambda_entry.handler
+      Role: !GetAtt WikiRole.Arn
+      Timeout: 15
+      MemorySize: 256
+      Code:
+        S3Bucket: !Ref ArtifactBucket
+        S3Key: !Ref ArtifactKey
+      Environment:
+        Variables:
+          WIKI_BUCKET: !Ref WikiBucket
+          WIKI_PREFIX: personal/wiki
+          WIKI_ORIGIN: !GetAtt WikiApi.ApiEndpoint
+          WIKI_REVISION_BACKEND: !Ref RevisionBackend
+          WIKI_SESSION_BACKEND: !Ref SessionBackend
+          WIKI_ALLOW_EDITS: !Ref EnableEdits
+          WIKI_SESSION_TABLE: !If [DynamoSessions, !Ref SessionTable, !Ref 'AWS::NoValue']
+          WIKI_REVISION_TABLE: !If [DynamoRevisions, !Ref RevisionTable, !Ref 'AWS::NoValue']
+
+  WikiIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref WikiApi
+      IntegrationType: AWS_PROXY
+      IntegrationMethod: POST
+      IntegrationUri: !GetAtt WikiFunction.Arn
+      PayloadFormatVersion: '2.0'
+
+  WikiRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref WikiApi
+      RouteKey: $default
+      Target: !Sub integrations/${WikiIntegration}
+
+  WikiInvoke:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref WikiFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${WikiApi}/*
+
+  WikiStage:
+    Type: AWS::ApiGatewayV2::Stage
+    DependsOn: [WikiRoute, WikiInvoke]
+    Properties:
+      ApiId: !Ref WikiApi
+      StageName: $default
+      AutoDeploy: true
+
+Outputs:
+  WikiUrl:
+    Value: !GetAtt WikiApi.ApiEndpoint
+  ContentBucket:
+    Value: !Ref WikiBucket
+  SessionTableName:
+    Condition: DynamoSessions
+    Value: !Ref SessionTable
+  RevisionTableName:
+    Condition: DynamoRevisions
+    Value: !Ref RevisionTable

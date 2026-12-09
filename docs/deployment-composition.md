@@ -57,6 +57,11 @@ Use the deployment's authoritative identity and ACL sources for those policies.
 
 ## API Gateway HTTP API, Lambda, and S3
 
+Use the [native CloudFormation template](https://github.com/toracle/moin-1.9/blob/python315-port/docs/aws/wiki.yaml)
+and [one-command deployment instructions](https://github.com/toracle/moin-1.9/tree/python315-port/docs/aws) to provision an AWS
+stack. The deployment guide lists each S3 and DynamoDB combination and the
+adapter its handler must supply.
+
 ### Assemble the Lambda handler
 
 The example uses a dedicated private bucket and a deployment-owned module
@@ -69,25 +74,33 @@ trusted `AuthenticatedActor` or `None`. Implement `may_read` in the same module.
 import os
 
 import boto3
+import site_policy
 
 from MoinMoin.wiki_bootstrap import S3Storage, build_wiki
 from MoinMoin.wiki_http import WikiHttpApp
 from MoinMoin.wiki_lambda import LambdaHttpApp
 from MoinMoin.wiki_s3_attachments import S3AttachmentStore
 from MoinMoin.wiki_s3_sessions import S3SessionStore
-from site_policy import authenticate, may_read
 
 bucket = os.environ["WIKI_BUCKET"]
 prefix = os.environ.get("WIKI_PREFIX", "personal/wiki")
+revision_backend = os.environ.get("WIKI_REVISION_BACKEND", "s3")
+session_backend = os.environ.get("WIKI_SESSION_BACKEND", "s3")
+if (revision_backend, session_backend) != ("s3", "s3"):
+    raise RuntimeError("this handler requires S3 revisions and sessions")
+allow_edits = os.environ.get("WIKI_ALLOW_EDITS", "false") == "true"
 client = boto3.client("s3")
-wiki = build_wiki(S3Storage(bucket, may_read, prefix=prefix, client=client))
+wiki = build_wiki(S3Storage(
+    bucket, site_policy.may_read, prefix=prefix, client=client,
+    may_update=site_policy.may_update if allow_edits else None,
+))
 sessions = S3SessionStore(bucket, prefix=prefix, client=client)
 attachments = S3AttachmentStore(bucket, prefix=prefix, client=client)
 application = WikiHttpApp(
-    wiki, authenticate, sessions,
+    wiki, site_policy.authenticate, sessions,
     origin=os.environ["WIKI_ORIGIN"], home_page="Home",
     script_root=os.environ.get("WIKI_SCRIPT_ROOT", ""),
-    attachment_store=attachments,
+    attachment_store=attachments, allow_edits=allow_edits,
 )
 handler = LambdaHttpApp(application)
 ```
@@ -109,8 +122,8 @@ Before serving traffic, use a trusted provisioning process to create `Home`
 with `S3Store(bucket, prefix=prefix).create_page("Home", "= Home =")`. Seed
 attachments with the keys returned by `S3AttachmentStore.object_key(page, filename)`.
 The supplied composition reads existing pages by default. To enable editing
-of existing pages, provide `may_update` to `S3Storage` and set
-`allow_edits=True` in `WikiHttpApp`. A stale edit returns HTTP 409 and leaves
+of existing pages, provide `site_policy.may_update` and set
+`WIKI_ALLOW_EDITS=true`. A stale edit returns HTTP 409 and leaves
 the winning revision and its history intact.
 
 | S3 resource | Lambda execution role access |
