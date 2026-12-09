@@ -58,9 +58,9 @@ Use the deployment's authoritative identity and ACL sources for those policies.
 ## API Gateway HTTP API, Lambda, and S3
 
 Use the [native CloudFormation template](https://github.com/toracle/moin-1.9/blob/python315-port/docs/aws/wiki.yaml)
-and [one-command deployment instructions](https://github.com/toracle/moin-1.9/tree/python315-port/docs/aws) to provision an AWS
-stack. The deployment guide lists each S3 and DynamoDB combination and the
-adapter its handler must supply.
+and [one-command AWS CloudShell deployment](https://github.com/toracle/moin-1.9/tree/python315-port/docs/aws#deploy-from-aws-cloudshell)
+to provision a stack using a prepared Lambda ZIP. The deployment guide lists
+each S3 and DynamoDB combination and the adapter its handler must supply.
 
 ### Assemble the Lambda handler
 
